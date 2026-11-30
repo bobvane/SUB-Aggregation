@@ -14,6 +14,7 @@ import {
   classifyHomeLabNode,
   clearHomeLab,
   extractOpenVpnRemote,
+  fetchHomeLabOvpn,
   maybeFetchHomeLab,
   parseVpnGateCsv,
   readHomeLabNodes,
@@ -208,6 +209,15 @@ describe('拉取与调度', () => {
     expect(keys.some((k) => k.key === `${HOME_LAB_INTEL_PREFIX}203.0.113.7`)).toBe(true);
     const ovpnKeys = await kv.list(HOME_LAB_OVPN_PREFIX);
     expect(ovpnKeys.some((k) => k.key === `${HOME_LAB_OVPN_PREFIX}kr-203.0.113.7-443`)).toBe(true);
+  });
+
+  it('旧数据缺缓存时，fetchHomeLabOvpn 按需从源补 .ovpn', async () => {
+    const kv = new MemoryKvAdapter();
+    await saveHomeLabSettings(kv, { sourceUrl: 'https://example.com/vpn' });
+    expect(await readHomeLabOvpn(kv, 'kr-203.0.113.7-443')).toBeNull();
+    const ovpn = await fetchHomeLabOvpn(kv, 'kr-203.0.113.7-443', sourceFetch);
+    expect(ovpn).toContain('remote 203.0.113.7 443');
+    expect(await readHomeLabOvpn(kv, 'kr-203.0.113.7-443')).toContain('remote');
   });
 
   it('clearHomeLab 删除设置、列表、情报与 .ovpn', async () => {

@@ -211,6 +211,37 @@ export async function readHomeLabOvpn(
   }
 }
 
+/**
+ * 旧数据没有缓存 .ovpn 时，按需从源重新拉取一次并写入缓存。
+ * 升级到 v2.51.1 之前拉取的节点列表不会有 home_lab:ovpn:*，这条兜底让
+ * 「配置」按钮在旧数据上也能工作，不需要用户先手动重新拉取。
+ */
+export async function fetchHomeLabOvpn(
+  kv: KVStorage,
+  id: string,
+  sourceFetch: FetchFn
+): Promise<string | null> {
+  // id 形如 kr-203.0.113.7-443；只允许安全字符，避免拼进 KV 键时出问题
+  if (!/^[a-z0-9._-]+$/i.test(id)) return null;
+  const settings = await readHomeLabSettings(kv);
+  try {
+    const res = await sourceFetch(settings.sourceUrl, {
+      headers: { 'User-Agent': 'SUB-Aggregation-HomeLab/1.0' },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (text.length > HOME_LAB_MAX_CSV_BYTES) return null;
+    const { nodes } = parseVpnGateCsv(text);
+    const found = nodes.find((n) => n.id === id);
+    if (!found || !found.profile) return null;
+    await kv.put(HOME_LAB_OVPN_PREFIX + id, found.profile);
+    return found.profile;
+  } catch {
+    return null;
+  }
+}
+
 // ===== VPN Gate CSV =====
 
 interface RawVpnGateNode {

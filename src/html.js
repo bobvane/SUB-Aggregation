@@ -2649,6 +2649,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div>• 分类来自 ip-api + ipapi.is 的 ASN/ISP/hosting/mobile 等信号，仅供参考。</div>
         <div>• 「端口可达」只对 OpenVPN/TCP 中继有意义；UDP 中继显示「UDP（需隧道）」，不能用 TCP 探测。</div>
         <div>• 使用方式：点「配置」复制 .ovpn，用 OpenVPN 客户端或 mihomo <code>type: openvpn</code> 导入；无需用户名/密码，认证在证书里。</div>
+        <div>• 如果「配置」提示未缓存，点一次「立即拉取」刷新列表即可（升级前的旧数据没有 .ovpn 缓存）。</div>
         <div>• 当前只做 TCP 端口探测，不做 OpenVPN 隧道/测速；两者后续再加。</div>
         <div>• VPN Gate 中继质量参差、寿命短，建议间隔 12 小时以上。</div>
       </div>
@@ -6529,7 +6530,7 @@ async function testHomeLabNode(id) {
 
 async function copyHomeLabOvpn(id) {
   try {
-    const res = await api(\`/home-lab/ovpn/\${encodeURIComponent(id)}\`, { timeout: 15000 });
+    const res = await api(\`/home-lab/ovpn/\${encodeURIComponent(id)}\`, { timeout: 45000 });
     const ovpn = res && res.data && res.data.ovpn;
     if (!ovpn) {
       toast('该中继没有可用的 .ovpn 配置', 'error');

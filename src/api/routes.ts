@@ -71,6 +71,7 @@ import {
   HOME_LAB_DEFAULT_SOURCE_URL,
   HOME_LAB_MAX_NODES,
   clearHomeLab,
+  fetchHomeLabOvpn,
   readHomeLabNodes,
   readHomeLabOvpn,
   readHomeLabSettings,
@@ -1179,10 +1180,26 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get('/api/home-lab/ovpn/:id', requireAuth(auth), async (c) => {
-    const ovpn = await readHomeLabOvpn(storage, c.req.param('id') ?? '');
+    const id = c.req.param('id') ?? '';
+    let ovpn = await readHomeLabOvpn(storage, id);
+    // 旧数据（v2.51.1 之前拉取）没有缓存：按需从源补一次
+    if (!ovpn) {
+      try {
+        ovpn = await fetchHomeLabOvpn(storage, id, http.asFetch('subscription'));
+      } catch {
+        ovpn = null;
+      }
+    }
     if (!ovpn) {
       return c.json(
-        { success: false, error: { code: 'HOME_LAB_NO_OVPN', message: '该中继没有可用的 .ovpn 配置' } },
+        {
+          success: false,
+          error: {
+            code: 'HOME_LAB_NO_OVPN',
+            message:
+              '该中继的 .ovpn 未缓存：可能是升级前的旧数据，或该中继已从 VPN Gate 列表消失。请点「立即拉取」刷新后再试。',
+          },
+        },
         404
       );
     }
