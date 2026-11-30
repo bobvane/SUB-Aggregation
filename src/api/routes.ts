@@ -53,6 +53,14 @@ import {
 } from '@/services/core-probe.service';
 import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/core-upgrade.service';
 import {
+  CHAIN_LAB_LAST_TEST_KEY,
+  buildChainLabConfig,
+  cancelChainTestJob,
+  getChainTestJob,
+  readChainLabStatus,
+  startChainTest,
+} from '@/services/chain-lab.service';
+import {
   WARP_LAB_DEFAULT_ENDPOINTS,
   WARP_LAB_DEFAULT_SNI,
   WARP_LAB_LEGACY_SNIS,
@@ -1473,6 +1481,97 @@ export function createApp(deps: AppDeps): Hono {
       await storage.delete(WARP_SCAN_LAST_KEY);
     } catch {
       // 忽略：键不存在或存储不支持删除
+    }
+    return c.json({ success: true, data: { cleared: true } });
+  });
+
+  // ============ 链式实验（独立模块：只读两个实验页，不写 nodes/health/settings） ============
+
+  app.get('/api/chain-lab/status', requireAuth(auth), async (c) => {
+    const status = await readChainLabStatus(storage);
+    return c.json({ success: true, data: status });
+  });
+
+  app.post('/api/chain-lab/config', requireAuth(auth), async (c) => {
+    const body = await readBody<{ warpId?: unknown; homeIds?: unknown }>(c);
+    const warpId = typeof body.warpId === 'string' ? body.warpId : '';
+    const homeIds = Array.isArray(body.homeIds)
+      ? body.homeIds.filter((x): x is string => typeof x === 'string').slice(0, 300)
+      : [];
+    try {
+      const result = await buildChainLabConfig(
+        storage,
+        http.asFetch('subscription'),
+        warpId,
+        homeIds
+      );
+      return c.json({ success: true, data: result });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_CONFIG_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
+  app.post('/api/chain-lab/test', requireAuth(auth), sensitiveOpRateLimit, async (c) => {
+    const body = await readBody<{ warpId?: unknown; homeIds?: unknown }>(c);
+    const warpId = typeof body.warpId === 'string' ? body.warpId : '';
+    const homeIds = Array.isArray(body.homeIds)
+      ? body.homeIds.filter((x): x is string => typeof x === 'string').slice(0, 300)
+      : [];
+    try {
+      const config = await buildChainLabConfig(
+        storage,
+        http.asFetch('subscription'),
+        warpId,
+        homeIds
+      );
+      const job = startChainTest(config, {
+        onFinish: async (finished) => {
+          try {
+            await storage.put(CHAIN_LAB_LAST_TEST_KEY, JSON.stringify(finished));
+          } catch {
+            // 持久化失败不影响任务结果
+          }
+        },
+      });
+      return c.json({ success: true, data: { jobId: job.id, total: job.total } });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_TEST_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
+  app.get('/api/chain-lab/test/:jobId', requireAuth(auth), async (c) => {
+    const job = getChainTestJob(c.req.param('jobId') ?? '');
+    if (!job) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_TEST_NOT_FOUND', message: '任务不存在或已过期' } },
+        404
+      );
+    }
+    return c.json({ success: true, data: job });
+  });
+
+  app.post('/api/chain-lab/test/:jobId/cancel', requireAuth(auth), async (c) => {
+    const ok = cancelChainTestJob(c.req.param('jobId') ?? '');
+    if (!ok) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_TEST_NOT_RUNNING', message: '任务不存在或已结束' } },
+        404
+      );
+    }
+    return c.json({ success: true, data: { cancelled: true } });
+  });
+
+  app.post('/api/chain-lab/clear', requireAuth(auth), async (c) => {
+    try {
+      await storage.delete(CHAIN_LAB_LAST_TEST_KEY);
+    } catch {
+      // 忽略：键不存在
     }
     return c.json({ success: true, data: { cleared: true } });
   });

@@ -1,5 +1,16 @@
 # 更新日志
 
+## v2.51.6 — 2026-11-30
+
+新增独立「链式实验」页：WARP 入口 + 家宽出口。
+
+- 新页面放在导航最后，读取 WARP 实验与家宽实验已生成的节点；两个实验页仍保持独立，各自生成的配置不是链式。
+- 组合规则：1 个 WARP 入口 × 选中的 N 个家宽出口 = N 条链；所有链共用同一个 WARP 入口，只建立 1 条 MASQUE 隧道。
+- 生成 `chain-lab.yaml`：WARP `type: masque` + 家宽 `type: openvpn` + `dialer-proxy`；按国家生成选择组，`AUTO` 组 `lazy: true` 避免健康检查同时拉起 N 条 OpenVPN。
+- 支持部署机端到端链式测试：单次最多 20 条、单条 30 秒、并发 2；结果写入 `chain_lab:last_test`，刷新后回显。
+- 家宽服务抽出 `loadHomeLabOpenVpnProxies`，家宽页与链式页共用同一份 `.ovpn` 解析。
+- 链式页只读 `warp_lab:*` / `home_lab:*`，不写 `nodes:*`、`health:*`、`settings:*` 或输出配置。
+
 ## v2.51.5 — 2026-11-30
 
 WARP 实验：SNI 默认改为 `speed.cloudflare.com`，验证结果直接显示通过率。

@@ -400,7 +400,8 @@ export function parseOpenVpnProfile(profile: string): OpenVpnProfile | null {
 
 function openVpnProxyObject(
   p: OpenVpnProfile,
-  name: string
+  name: string,
+  dialerProxy?: string
 ): Record<string, unknown> {
   const proxy: Record<string, unknown> = {
     name,
@@ -423,6 +424,7 @@ function openVpnProxyObject(
   if (p.auth) proxy.auth = p.auth;
   if (p.compLzo) proxy['comp-lzo'] = p.compLzo;
   if (p.mtu) proxy.mtu = p.mtu;
+  if (dialerProxy) proxy['dialer-proxy'] = dialerProxy;
   return proxy;
 }
 
@@ -437,25 +439,41 @@ function uniqueLabName(base: string, used: Set<string>): string {
   return name;
 }
 
-export interface HomeLabMihomoConfig {
-  yaml: string;
+export interface HomeLabProxyEntry {
+  id: string;
+  countryShort: string;
+  proxy: Record<string, unknown>;
+}
+
+export interface HomeLabProxyBatch {
+  entries: HomeLabProxyEntry[];
   total: number;
-  included: number;
   skipped: number;
   /** 本批实际带 tls-auth / tls-crypt 的中继数量（用于确认源里到底有没有） */
   tlsAuth: number;
   tlsCrypt: number;
 }
 
+export interface HomeLabProxyOptions {
+  /** 节点名前缀，默认 OpenVPN；链式实验用 Chain */
+  namePrefix?: string;
+  /** 写入 openvpn 出站的 dialer-proxy（链式入口） */
+  dialerProxy?: string;
+  /** 覆盖 OpenVPN 的 tun MTU；链式套在 MASQUE 里时用更小的值 */
+  mtu?: number;
+}
+
 /**
- * 生成包含「所有中继」的完整 mihomo 配置。
+ * 把选中的家宽中继转换成 mihomo `type: openvpn` 出站。
  * 旧数据没有缓存 .ovpn 时，会先从源补一次。
+ * 家宽实验与链式实验共用，避免两份解析逻辑。
  */
-export async function buildHomeLabMihomoConfig(
+export async function loadHomeLabOpenVpnProxies(
   kv: KVStorage,
   sourceFetch: FetchFn,
-  ids?: string[]
-): Promise<HomeLabMihomoConfig> {
+  ids?: string[],
+  opts: HomeLabProxyOptions = {}
+): Promise<HomeLabProxyBatch> {
   const allNodes = await readHomeLabNodes(kv);
   // 传了 ids 就只导出选中的；没传（API 直接调用）才导出全部
   const wanted = Array.isArray(ids) ? new Set(ids) : null;
@@ -499,8 +517,9 @@ export async function buildHomeLabMihomoConfig(
     }
   }
 
-  const proxies: Record<string, unknown>[] = [];
+  const entries: HomeLabProxyEntry[] = [];
   const used = new Set<string>();
+  const prefix = opts.namePrefix || 'OpenVPN';
   let skipped = 0;
   let tlsAuthCount = 0;
   let tlsCryptCount = 0;
@@ -518,19 +537,54 @@ export async function buildHomeLabMihomoConfig(
     if (p.tlsAuth) tlsAuthCount++;
     if (p.tlsCrypt || p.tlsCryptV2) tlsCryptCount++;
     const name = uniqueLabName(
-      `OpenVPN-${n.countryShort || 'XX'}-${n.ip}-${n.port}`,
+      `${prefix}-${n.countryShort || 'XX'}-${n.ip}-${n.port}`,
       used
     );
-    proxies.push(openVpnProxyObject(p, name));
+    const proxy = openVpnProxyObject(p, name, opts.dialerProxy);
+    if (opts.mtu) proxy.mtu = opts.mtu;
+    entries.push({
+      id: n.id,
+      countryShort: (n.countryShort || 'XX').toUpperCase(),
+      proxy,
+    });
   }
-  if (proxies.length === 0) throw new Error('没有可转换的 OpenVPN 中继配置');
+  if (entries.length === 0) throw new Error('没有可转换的 OpenVPN 中继配置');
   return {
-    yaml: buildStandaloneMihomoConfig(proxies),
+    entries,
     total: nodes.length,
-    included: proxies.length,
     skipped,
     tlsAuth: tlsAuthCount,
     tlsCrypt: tlsCryptCount,
+  };
+}
+
+export interface HomeLabMihomoConfig {
+  yaml: string;
+  total: number;
+  included: number;
+  skipped: number;
+  tlsAuth: number;
+  tlsCrypt: number;
+}
+
+/**
+ * 生成包含「所有中继」的完整 mihomo 配置。
+ * 旧数据没有缓存 .ovpn 时，会先从源补一次。
+ */
+export async function buildHomeLabMihomoConfig(
+  kv: KVStorage,
+  sourceFetch: FetchFn,
+  ids?: string[]
+): Promise<HomeLabMihomoConfig> {
+  const batch = await loadHomeLabOpenVpnProxies(kv, sourceFetch, ids);
+  const proxies = batch.entries.map((e) => e.proxy);
+  return {
+    yaml: buildStandaloneMihomoConfig(proxies),
+    total: batch.total,
+    included: proxies.length,
+    skipped: batch.skipped,
+    tlsAuth: batch.tlsAuth,
+    tlsCrypt: batch.tlsCrypt,
   };
 }
 
