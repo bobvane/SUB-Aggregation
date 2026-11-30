@@ -2624,7 +2624,9 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div>• 只读写 home_lab:*，不进入节点列表、输出配置、测速或调度。</div>
         <div>• 这些是 VPN Gate 的 <b>OpenVPN</b> 中继，不是 HTTP/SOCKS5 代理；无需用户名/密码，认证在 .ovpn 证书里。</div>
         <div>• 分类来自 ip-api + ipapi.is 的 ASN/ISP/hosting/mobile 等信号，仅供参考。</div>
-        <div>• 当前只做 TCP 端口探测，暂不提供 .ovpn 下载/连接；OpenVPN 隧道/测速后续再加。</div>
+        <div>• 「端口可达」只对 OpenVPN/TCP 中继有意义；UDP 中继显示「UDP（需隧道）」，不能用 TCP 探测。</div>
+        <div>• 使用方式：点「配置」复制 .ovpn，用 OpenVPN 客户端或 mihomo <code>type: openvpn</code> 导入；无需用户名/密码，认证在证书里。</div>
+        <div>• 当前只做 TCP 端口探测，不做 OpenVPN 隧道/测速；两者后续再加。</div>
         <div>• VPN Gate 中继质量参差、寿命短，建议间隔 12 小时以上。</div>
       </div>
     </div>
@@ -6408,6 +6410,10 @@ function renderHomeLab() {
               : '<span style="color:var(--red)">不可达</span>'
             : '<span style="color:var(--muted)">未测</span>';
       const ping = n.pingMs != null ? `${n.pingMs} ms` : '—';
+      const testBtn =
+        n.proto === 'udp'
+          ? ''
+          : `<button type="button" class="btn btn-sm" onclick="testHomeLabNode('${escHtml(n.id)}')">测试</button>`;
       return `<tr>
         <td>${escHtml(n.countryShort || '—')}</td>
         <td style="font-family:var(--font-mono);font-size:12px">${escHtml(n.ip)}</td>
@@ -6418,7 +6424,7 @@ function renderHomeLab() {
         <td>${n.confidence != null ? n.confidence + '%' : '—'}</td>
         <td>${ping}</td>
         <td>${tcp}</td>
-        <td><button type="button" class="btn btn-sm" onclick="testHomeLabNode('${escHtml(n.id)}')">测试</button></td>
+        <td style="white-space:nowrap">${testBtn} <button type="button" class="btn btn-sm" onclick="copyHomeLabOvpn('${escHtml(n.id)}')">配置</button></td>
       </tr>`;
     })
     .join('');
@@ -6486,6 +6492,20 @@ async function testHomeLabNode(id) {
     }
   } catch (e) {
     toast('测试失败：' + ((e && e.message) || '未知错误'), 'error');
+  }
+}
+
+async function copyHomeLabOvpn(id) {
+  try {
+    const res = await api(`/home-lab/ovpn/${encodeURIComponent(id)}`, { timeout: 15000 });
+    const ovpn = res && res.data && res.data.ovpn;
+    if (!ovpn) {
+      toast('该中继没有可用的 .ovpn 配置', 'error');
+      return;
+    }
+    copyText(ovpn, 'OpenVPN 配置已复制（含证书/私钥，请勿外泄）');
+  } catch (e) {
+    toast('获取配置失败：' + ((e && e.message) || '未知错误'), 'error');
   }
 }
 

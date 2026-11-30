@@ -72,6 +72,7 @@ import {
   HOME_LAB_MAX_NODES,
   clearHomeLab,
   readHomeLabNodes,
+  readHomeLabOvpn,
   readHomeLabSettings,
   refreshHomeLab,
   saveHomeLabSettings,
@@ -1175,6 +1176,17 @@ export function createApp(deps: AppDeps): Hono {
     }
     const settings = await saveHomeLabSettings(storage, patch);
     return c.json({ success: true, data: { settings } });
+  });
+
+  app.get('/api/home-lab/ovpn/:id', requireAuth(auth), async (c) => {
+    const ovpn = await readHomeLabOvpn(storage, c.req.param('id') ?? '');
+    if (!ovpn) {
+      return c.json(
+        { success: false, error: { code: 'HOME_LAB_NO_OVPN', message: '该中继没有可用的 .ovpn 配置' } },
+        404
+      );
+    }
+    return c.json({ success: true, data: { ovpn } });
   });
 
   app.post('/api/home-lab/fetch', requireAuth(auth), sensitiveOpRateLimit, async (c) => {

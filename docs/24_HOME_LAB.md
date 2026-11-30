@@ -53,8 +53,8 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
 - 这些中继是 **VPN Gate 的 OpenVPN**，**不是 HTTP/SOCKS5 代理**；
 - **不需要用户名/密码**：认证信息在 `.ovpn` 配置的 `<ca> / <cert> / <key> / tls-auth` 里；
 - 表里的「连接方式」是 OpenVPN 的底层传输：`OpenVPN · TCP` / `OpenVPN · UDP`；
-- v1 只做 TCP 端口探测，**不保存/导出 `.ovpn`**，所以本页目前不能直接拿来连接；
-  OpenVPN 隧道能力后续再加。
+- v1 **不运行 OpenVPN 隧道/测速**；但刷新时会为每条中继保存 `.ovpn`，
+  页面「配置」按钮可复制，用 OpenVPN 客户端或 mihomo `type: openvpn` 导入即可使用（无需用户名/密码）。
 
 ## 4. 住宅评分
 
@@ -97,6 +97,7 @@ is_datacenter,is_vpn,is_proxy,is_tor,company.type,asn.type
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/home-lab/status` | 设置 + 中继列表 + 默认值 |
+| GET | `/api/home-lab/ovpn/:id` | 读取单条中继的 `.ovpn`（含证书/私钥，需登录） |
 | POST | `/api/home-lab/settings` | 更新总开关 / 源地址 / 间隔 |
 | POST | `/api/home-lab/fetch` | 立即拉取（敏感操作限流） |
 | POST | `/api/home-lab/test` | 测试单个中继的端口连通 |
@@ -105,7 +106,8 @@ is_datacenter,is_vpn,is_proxy,is_tor,company.type,asn.type
 
 ## 7. 当前限制
 
-- v1 只做 **TCP 端口可达**；真正的 OpenVPN 隧道/握手/测速后续再加。
+- v1 只做 **TCP 端口可达**；UDP 中继不能用 TCP 探测，显示「UDP（需隧道）」，用「配置」复制 `.ovpn` 连接。
+- 本页不运行 OpenVPN 隧道/握手/测速；后续再加。
 - VPN Gate 中继质量参差、寿命短；建议间隔 12 小时以上。
 - 「住宅」是启发式评分，不是 100% 证明；页面会显示置信度与理由。
 - 免费情报接口有额度/限流；失败时保留 ip-api 结果，不阻塞列表。

@@ -9,12 +9,15 @@ import { MemoryKvAdapter } from '@/storage/kv';
 import {
   HOME_LAB_INTEL_PREFIX,
   HOME_LAB_NODES_KEY,
+  HOME_LAB_OVPN_PREFIX,
   HOME_LAB_SETTINGS_KEY,
   classifyHomeLabNode,
+  clearHomeLab,
   extractOpenVpnRemote,
   maybeFetchHomeLab,
   parseVpnGateCsv,
   readHomeLabNodes,
+  readHomeLabOvpn,
   readHomeLabSettings,
   refreshHomeLab,
   saveHomeLabSettings,
@@ -172,6 +175,10 @@ describe('拉取与调度', () => {
     expect(nodes).toHaveLength(1);
     expect(nodes[0].class).toBe('likely_residential');
     expect(nodes[0].intel?.source).toBe('both');
+    // 列表 JSON 不含 profile，.ovpn 单独存
+    expect((nodes[0] as unknown as { profile?: string }).profile).toBeUndefined();
+    const ovpn = await readHomeLabOvpn(kv, 'kr-203.0.113.7-443');
+    expect(ovpn).toContain('remote 203.0.113.7 443');
     const settings = await readHomeLabSettings(kv);
     expect(settings.lastFetchAt).toBeGreaterThan(0);
     expect(settings.lastError).toBeNull();
@@ -194,11 +201,24 @@ describe('拉取与调度', () => {
     expect(await kv.get(HOME_LAB_SETTINGS_KEY)).toContain('"enabled":true');
   });
 
-  it('情报缓存写入 home_lab:intel:*', async () => {
+  it('情报缓存写入 home_lab:intel:*，.ovpn 写入 home_lab:ovpn:*', async () => {
     const kv = new MemoryKvAdapter();
     await refreshHomeLab(kv, sourceFetch, intelFetch);
     const keys = await kv.list(HOME_LAB_INTEL_PREFIX);
     expect(keys.some((k) => k.key === `${HOME_LAB_INTEL_PREFIX}203.0.113.7`)).toBe(true);
+    const ovpnKeys = await kv.list(HOME_LAB_OVPN_PREFIX);
+    expect(ovpnKeys.some((k) => k.key === `${HOME_LAB_OVPN_PREFIX}kr-203.0.113.7-443`)).toBe(true);
+  });
+
+  it('clearHomeLab 删除设置、列表、情报与 .ovpn', async () => {
+    const kv = new MemoryKvAdapter();
+    await saveHomeLabSettings(kv, { enabled: true });
+    await refreshHomeLab(kv, sourceFetch, intelFetch);
+    await clearHomeLab(kv);
+    expect(await kv.get(HOME_LAB_SETTINGS_KEY)).toBeNull();
+    expect(await kv.get(HOME_LAB_NODES_KEY)).toBeNull();
+    expect(await kv.list(HOME_LAB_INTEL_PREFIX)).toHaveLength(0);
+    expect(await kv.list(HOME_LAB_OVPN_PREFIX)).toHaveLength(0);
   });
 });
 

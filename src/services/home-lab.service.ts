@@ -22,6 +22,8 @@ import type { KVStorage } from '@/storage/kv';
 export const HOME_LAB_SETTINGS_KEY = 'home_lab:settings';
 export const HOME_LAB_NODES_KEY = 'home_lab:nodes';
 export const HOME_LAB_INTEL_PREFIX = 'home_lab:intel:';
+/** 每条中继的原始 .ovpn（按节点 id 单独存，避免列表 JSON 过大） */
+export const HOME_LAB_OVPN_PREFIX = 'home_lab:ovpn:';
 
 export const HOME_LAB_DEFAULT_SOURCE_URL = 'https://www.vpngate.net/api/iphone/';
 export const HOME_LAB_DEFAULT_INTERVAL_HOURS = 12;
@@ -188,6 +190,25 @@ export async function clearHomeLab(kv: KVStorage): Promise<void> {
   } catch {
     // 缓存清理失败不影响主数据
   }
+  try {
+    const ovpn = await kv.list(HOME_LAB_OVPN_PREFIX);
+    await Promise.all(ovpn.map((x) => kv.delete(x.key)));
+  } catch {
+    // 配置清理失败不影响主数据
+  }
+}
+
+/** 读取单条中继的 .ovpn（含证书/私钥；仅登录用户可访问） */
+export async function readHomeLabOvpn(
+  kv: KVStorage,
+  id: string
+): Promise<string | null> {
+  if (!id) return null;
+  try {
+    return await kv.get(HOME_LAB_OVPN_PREFIX + id);
+  } catch {
+    return null;
+  }
 }
 
 // ===== VPN Gate CSV =====
@@ -207,6 +228,8 @@ interface RawVpnGateNode {
   sessions: number | null;
   uptime: number | null;
   lastSeenAt: number;
+  /** 原始 .ovpn（只在刷新时写入 home_lab:ovpn:<id>，不进列表 JSON） */
+  profile: string;
 }
 
 /** 解析一行 CSV，支持双引号包裹与 "" 转义（国家/运营商里可能有逗号） */
@@ -341,6 +364,7 @@ export function parseVpnGateCsv(text: string): { nodes: RawVpnGateNode[]; skippe
       sessions: toIntOrNull(sessions),
       uptime: toIntOrNull(uptime),
       lastSeenAt: Date.now(),
+      profile: profile ?? '',
     });
   }
   return { nodes, skipped };
@@ -653,8 +677,22 @@ export async function refreshHomeLab(
     const nodes: HomeLabNode[] = clipped.map((n) => {
       const nodeIntel = intel.get(n.ip) ?? null;
       const c = classifyHomeLabNode(n.hostName, nodeIntel);
+      // 注意：不要把 profile 放进列表 JSON（体积大），它单独存 home_lab:ovpn:<id>
       return {
-        ...n,
+        id: n.id,
+        ip: n.ip,
+        port: n.port,
+        proto: n.proto,
+        countryShort: n.countryShort,
+        countryLong: n.countryLong,
+        operator: n.operator,
+        hostName: n.hostName,
+        score: n.score,
+        pingMs: n.pingMs,
+        speedBps: n.speedBps,
+        sessions: n.sessions,
+        uptime: n.uptime,
+        lastSeenAt: n.lastSeenAt,
         class: c.class,
         confidence: c.confidence,
         reasons: c.reasons,
@@ -675,6 +713,23 @@ export async function refreshHomeLab(
     );
 
     await saveHomeLabNodes(kv, nodes);
+
+    // 每条中继的原始 .ovpn 单独存；列表 JSON 不含它
+    try {
+      await Promise.all(
+        clipped.map((n) =>
+          n.profile ? kv.put(HOME_LAB_OVPN_PREFIX + n.id, n.profile) : Promise.resolve()
+        )
+      );
+      const keep = new Set(clipped.map((n) => HOME_LAB_OVPN_PREFIX + n.id));
+      const old = await kv.list(HOME_LAB_OVPN_PREFIX);
+      await Promise.all(
+        old.filter((x) => !keep.has(x.key)).map((x) => kv.delete(x.key))
+      );
+    } catch {
+      // 配置保存失败不影响列表
+    }
+
     await saveHomeLabSettings(kv, {
       lastFetchAt: now,
       lastAttemptAt: now,
