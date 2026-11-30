@@ -18,8 +18,37 @@ import { buildStandaloneMihomoConfig } from '@/services/lab-mihomo.service';
 export const WARP_LAB_ACCOUNT_KEY = 'warp_lab:account';
 export const WARP_LAB_NODES_KEY = 'warp_lab:nodes';
 
-/** Cloudflare WARP MASQUE 默认 SNI（来自 xehn / usque 的官方客户端常量） */
-export const WARP_LAB_DEFAULT_SNI = 'consumer-masque.cloudflareclient.com';
+/**
+ * MASQUE 握手默认 SNI。
+ *
+ * v2.51.5 起改为 speed.cloudflare.com：
+ *   - 旧官方值 consumer-masque.cloudflareclient.com 特征过于明显，已被针对性阻断；
+ *   - usque-app 默认、masque.pages.dev 推荐都用 speed.cloudflare.com；
+ *   - SNI 只影响握手伪装，不决定 WARP 出口国家。
+ */
+export const WARP_LAB_DEFAULT_SNI = 'speed.cloudflare.com';
+
+/** 旧版本默认值：仅用于前端迁移，不再作为可选项。 */
+export const WARP_LAB_LEGACY_SNIS = ['consumer-masque.cloudflareclient.com'];
+
+export interface WarpLabSniOption {
+  value: string;
+  label: string;
+  recommended?: boolean;
+}
+
+/** 页面下拉可选 SNI：都是可直连、能通过 Cloudflare 边缘握手的域名。 */
+export const WARP_LAB_SNI_OPTIONS: WarpLabSniOption[] = [
+  { value: 'speed.cloudflare.com', label: 'speed.cloudflare.com（推荐）', recommended: true },
+  { value: 'www.cloudflare.com', label: 'www.cloudflare.com' },
+  { value: 'cdn.jsdelivr.net', label: 'cdn.jsdelivr.net' },
+  { value: 'www.speedtest.net', label: 'www.speedtest.net' },
+  { value: 'cloudflare.dev', label: 'cloudflare.dev' },
+  { value: 'research.cloudflare.com', label: 'research.cloudflare.com' },
+  { value: 'www.microsoft.com', label: 'www.microsoft.com' },
+  { value: 'www.apple.com', label: 'www.apple.com' },
+  { value: 'www.bing.com', label: 'www.bing.com' },
+];
 
 /** 默认端点：MASQUE QUIC 的 .1/.2 与 H2 池里的常见地址 */
 export const WARP_LAB_DEFAULT_ENDPOINTS = [

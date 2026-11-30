@@ -55,6 +55,8 @@ import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/cor
 import {
   WARP_LAB_DEFAULT_ENDPOINTS,
   WARP_LAB_DEFAULT_SNI,
+  WARP_LAB_LEGACY_SNIS,
+  WARP_LAB_SNI_OPTIONS,
   buildWarpLabMihomoConfig,
   clearWarpLab,
   generateMasqueNodes,
@@ -1298,6 +1300,8 @@ export function createApp(deps: AppDeps): Hono {
         defaults: {
           endpoints: WARP_LAB_DEFAULT_ENDPOINTS,
           sni: WARP_LAB_DEFAULT_SNI,
+          sniOptions: WARP_LAB_SNI_OPTIONS,
+          legacySnis: WARP_LAB_LEGACY_SNIS,
           ports: WARP_SCAN_PORTS,
           defaultPorts: WARP_SCAN_DEFAULT_PORTS,
           h3Ips: WARP_SCAN_H3_IPS,

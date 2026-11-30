@@ -1,6 +1,6 @@
 # 23 · WARP 实验页（独立模块）
 
-> 版本：v2.50.4 起。**实验功能**，与现有节点/输出链路完全隔离。
+> 版本：v2.50.4 起；v2.51.5 调整 SNI 默认值与通过率展示。**实验功能**，与现有节点/输出链路完全隔离。
 
 ## 1. 目的
 
@@ -36,7 +36,8 @@
 ## 3. 页面内容
 
 - **设备状态**：已注册/未注册、设备 ID（脱敏）、隧道 IPv4/IPv6、注册时间；注册/重新注册/清除。
-- **SNI**：默认只读展示官方值；点「修改」打开弹窗，可自定义或恢复默认。弹窗内明确提示 **Cloudflare 官方建议保持默认**，填错会直接握手失败。
+- **SNI**：下拉预设 + 自定义。默认 **`speed.cloudflare.com`（推荐）**；可选 `www.cloudflare.com`、`cdn.jsdelivr.net`、`www.speedtest.net`、`cloudflare.dev`、`research.cloudflare.com`、`www.microsoft.com`、`www.apple.com`、`www.bing.com`。旧官方值 `consumer-masque.cloudflareclient.com` 不再作为可选项，升级时自动迁回推荐值。
+- **通过率**：验证结果顶部显示 `通过率 = 存活 / 候选`，并拆分 H3 / H2、最快延迟、本次 SNI；刷新后回显上次结果，便于对比换 SNI 前后的差异。
 - **传输协议**：H2（TCP）/ H3（QUIC）复选。
 - **端口**：默认只勾 443；500 / 1701 / 4500 / 4443 / 8443 / 8095 在高级区勾选，组合数上限 150。
 - **H2 采样**：每个 `/24` 采样数量（默认 8）。
@@ -59,7 +60,15 @@
 
 > **验证视角**：验证从「运行本项目的这台机器」发起。若项目部署在境外 VPS，只能证明端点「活着、能握手、能传数据」，**不能证明中国墙内可用**。页面与结果弹窗都会标注这一点。
 
-## 4.1 生成完整配置（v2.51.3）
+## 4.1 SNI 与通过率（v2.51.5）
+
+- 默认 SNI 从 `consumer-masque.cloudflareclient.com` 改为 `speed.cloudflare.com`。旧值的特征过于明显，已被针对性阻断；新值是 usque-app 默认、masque.pages.dev 推荐值。
+- SNI 只影响 TLS 握手时伪装的域名，**不决定 WARP 出口国家**。
+- 验证结果会显示：总通过率、H3 通过率、H2 通过率、最快延迟、本次使用的 SNI。
+- 页面会保留最近一次验证结果；换 SNI 后再跑一次，可直接对比两次通过率。
+- 通过率仍然只代表「部署机视角」：从运行本项目的机器发起，不等于中国墙内可用。
+
+## 4.2 生成完整配置（v2.51.3）
 
 「已生成的节点」右侧有「生成所有节点的 mihomo 配置」按钮：下载 `warp-lab.yaml`，内容为
 `mixed-port: 7890` + 全部 masque 节点 + `PROXY/AUTO` 组 + `MATCH,PROXY`，可直接导入 Clash / mihomo。
@@ -91,7 +100,7 @@
 
 按以下顺序删除即可，不影响任何现有功能：
 
-1. `public/index.html`：导航 `data-page="warp"`、`#page-warp` 页面、`#warpSniModal`、`loadWarpLab` 等 JS、`pageLabels` 的 `warp`、`switchPage` 中的 `if (page === 'warp')`。
+1. `public/index.html`：导航 `data-page="warp"`、`#page-warp` 页面、`#warpSniSelect` / `#warpSniCustom`、`loadWarpLab` 等 JS、`pageLabels` 的 `warp`、`switchPage` 中的 `if (page === 'warp')`。
 2. `src/api/routes.ts`：`/api/warp-lab/*` 路由与 import。
 3. `src/services/warp-lab.service.ts`。
 4. `src/services/warp-scan.service.ts`。

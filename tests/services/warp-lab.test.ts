@@ -11,6 +11,8 @@ import { describe, it, expect } from 'vitest';
 import type { FetchFn } from '@/engine/http-client';
 import {
   WARP_LAB_DEFAULT_SNI,
+  WARP_LAB_LEGACY_SNIS,
+  WARP_LAB_SNI_OPTIONS,
   buildMasqueYaml,
   buildWarpLabMihomoConfig,
   clearWarpLab,
@@ -87,6 +89,18 @@ describe('WARP MASQUE 设备注册', () => {
   it('API 非 2xx 时抛出可读错误', async () => {
     const fetchFn: FetchFn = async () => new Response('denied', { status: 403 });
     await expect(registerMasqueDevice(fetchFn)).rejects.toThrow(/403/);
+  });
+});
+
+describe('SNI 默认值与推荐列表（v2.51.5）', () => {
+  it('默认改为 speed.cloudflare.com，旧官方值不再出现在推荐列表', () => {
+    expect(WARP_LAB_DEFAULT_SNI).toBe('speed.cloudflare.com');
+    expect(WARP_LAB_SNI_OPTIONS[0]?.value).toBe('speed.cloudflare.com');
+    expect(WARP_LAB_SNI_OPTIONS[0]?.recommended).toBe(true);
+    expect(WARP_LAB_SNI_OPTIONS.map((o) => o.value)).not.toContain(
+      'consumer-masque.cloudflareclient.com'
+    );
+    expect(WARP_LAB_LEGACY_SNIS).toContain('consumer-masque.cloudflareclient.com');
   });
 });
 

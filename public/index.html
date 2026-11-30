@@ -1885,6 +1885,34 @@ tbody tr:hover { background: var(--surface2); }
 /* WARP 实验页：协议/端口选项（按内容自适应宽度，不折行） */
 .warp-opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; flex: 0 0 auto; font-size: 13px; line-height: 1.5; padding: 2px 0; }
 
+/* WARP 实验页：通过率概览 */
+.warp-passrate {
+  display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+  padding: 14px 16px; margin-bottom: 12px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: color-mix(in srgb, var(--surface2) 55%, transparent);
+}
+.warp-passrate-main { display: flex; align-items: baseline; gap: 10px; min-width: 190px; }
+.warp-passrate-main b { font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ok); }
+.warp-passrate-main span { font-size: 13px; color: var(--text2); }
+.warp-passrate.is-warn .warp-passrate-main b { color: var(--warn); }
+.warp-passrate.is-bad .warp-passrate-main b { color: var(--red); }
+.warp-passrate-sub { display: flex; gap: 8px 18px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.warp-passrate-sub code { font-family: var(--font-mono); font-size: 12px; }
+.warp-last-scan {
+  padding: 10px 12px; border-radius: 12px;
+  border: 1px dashed color-mix(in srgb, var(--line) 85%, transparent);
+  font-size: 12px; color: var(--muted); line-height: 1.6;
+}
+.warp-advanced {
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+  background: color-mix(in srgb, var(--surface2) 35%, transparent);
+}
+.warp-advanced > summary {
+  cursor: pointer; font-size: 13px; color: var(--text2); user-select: none;
+}
+.warp-advanced > summary:hover { color: var(--text); }
+
 .st-input {
   width: 100%; height: 40px; padding: 0 13px;
   border-radius: 12px; border: 1px solid var(--line);
@@ -2643,7 +2671,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <div>
         <div class="atlas-eyebrow">实验</div>
         <h2>WARP 节点</h2>
-        <div class="atlas-subtitle">注册 Cloudflare WARP MASQUE 设备，自动发现并验证端点，只生成通过验证的 H2 / H3 节点。</div>
+        <div class="atlas-subtitle">先验证端点通过率，再把通过的 H2 / H3 端点生成节点。</div>
       </div>
     </div>
 
@@ -2676,16 +2704,14 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
     <div class="card st-section fade-up">
       <div class="st-sec-head">
         <span class="st-sec-ico">🛰️</span>
-        <div><h3>发现并验证端点</h3><p>从 Cloudflare 已知网段自动发现候选，用 mihomo 核心真实建链；只生成通过验证的节点。</p></div>
+        <div><h3>验证端点（看通过率）</h3><p>从 Cloudflare 官方网段发现候选，用 mihomo 核心真实建链；通过率会直接显示在结果顶部。</p></div>
       </div>
       <div class="st-stack">
         <div class="st-field">
-          <label class="st-label">SNI</label>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <code id="warpSniValue" style="font-family:var(--font-mono);font-size:12px;color:var(--text2)">consumer-masque.cloudflareclient.com</code>
-            <button type="button" class="btn btn-sm" onclick="openWarpSniModal()">修改</button>
-          </div>
-          <p class="st-hint">Cloudflare 官方建议保持默认；仅在遭遇针对性阻断时尝试修改，填错会直接握手失败。</p>
+          <label class="st-label" for="warpSniSelect">SNI 伪装域名</label>
+          <select class="st-input" id="warpSniSelect" onchange="onWarpSniChange()"></select>
+          <input class="st-input st-input-mono" id="warpSniCustom" placeholder="自定义 SNI 域名" style="display:none" oninput="onWarpSniCustomInput()">
+          <p class="st-hint" id="warpSniHint">推荐 speed.cloudflare.com。SNI 只影响握手伪装，不决定出口国家。</p>
         </div>
 
         <div class="st-field">
@@ -2694,34 +2720,41 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             <label class="warp-opt"><input type="checkbox" id="warpH2" checked> H2（TCP）</label>
             <label class="warp-opt"><input type="checkbox" id="warpH3" checked> H3（QUIC）</label>
           </div>
-          <p class="st-hint">H3 只验证固定地址（162.159.198 / 199 的 .1、.2）；H2 在两个 /24 里采样。</p>
+          <p class="st-hint">建议 H3 + H2、端口 443、采样 8。H3 固定验证 4 个地址；H2 在两个 /24 里采样。</p>
         </div>
 
-        <div class="st-field">
-          <label class="st-label">端口</label>
-          <div id="warpPorts" style="display:flex;gap:10px 14px;flex-wrap:wrap">
-            <label class="warp-opt"><input type="checkbox" data-warp-port="443" checked> 443（推荐）</label>
-            <label class="warp-opt"><input type="checkbox" data-warp-port="500"> 500</label>
-            <label class="warp-opt"><input type="checkbox" data-warp-port="1701"> 1701</label>
-            <label class="warp-opt"><input type="checkbox" data-warp-port="4500"> 4500</label>
-            <label class="warp-opt"><input type="checkbox" data-warp-port="4443"> 4443</label>
-            <label class="warp-opt"><input type="checkbox" data-warp-port="8443"> 8443</label>
-            <label class="warp-opt"><input type="checkbox" data-warp-port="8095"> 8095</label>
+        <details class="warp-advanced">
+          <summary>高级选项：端口 / H2 采样</summary>
+          <div class="st-stack" style="margin-top:12px">
+            <div class="st-field">
+              <label class="st-label">端口</label>
+              <div id="warpPorts" style="display:flex;gap:10px 14px;flex-wrap:wrap">
+                <label class="warp-opt"><input type="checkbox" data-warp-port="443" checked> 443（推荐）</label>
+                <label class="warp-opt"><input type="checkbox" data-warp-port="500"> 500</label>
+                <label class="warp-opt"><input type="checkbox" data-warp-port="1701"> 1701</label>
+                <label class="warp-opt"><input type="checkbox" data-warp-port="4500"> 4500</label>
+                <label class="warp-opt"><input type="checkbox" data-warp-port="4443"> 4443</label>
+                <label class="warp-opt"><input type="checkbox" data-warp-port="8443"> 8443</label>
+                <label class="warp-opt"><input type="checkbox" data-warp-port="8095"> 8095</label>
+              </div>
+              <p class="st-hint">默认只测 443；勾选更多端口会显著增加组合数与耗时（上限 150 组）。</p>
+            </div>
+
+            <div class="st-field">
+              <label class="st-label" for="warpSample">H2 每个 /24 采样数</label>
+              <input class="st-input" id="warpSample" type="number" min="1" max="32" value="8" style="max-width:120px">
+              <p class="st-hint">采样越大越慢；默认 8 个/网段，H2 共 16 组。</p>
+            </div>
           </div>
-          <p class="st-hint">默认只测 443；勾选更多端口会显著增加组合数与耗时（上限 150 组）。</p>
-        </div>
-
-        <div class="st-field">
-          <label class="st-label" for="warpSample">H2 每个 /24 采样数</label>
-          <input class="st-input" id="warpSample" type="number" min="1" max="32" value="8" style="max-width:120px">
-        </div>
+        </details>
 
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="btn btn-primary" id="warpScanBtn" onclick="startWarpScan(false)">发现并验证端点</button>
+          <button type="button" class="btn btn-primary" id="warpScanBtn" onclick="startWarpScan(false)">开始验证（看通过率）</button>
           <button type="button" class="btn btn-sm" id="warpSelfcheckBtn" onclick="startWarpScan(true)">自检（8 组）</button>
           <span class="st-hint">验证从本机网络发起，只证明端点“活着”，不代表墙内可用。</span>
         </div>
         <div class="st-hint" id="warpScanEstimate"></div>
+        <div class="warp-last-scan" id="warpLastScanNote" style="display:none"></div>
       </div>
     </div>
 
@@ -2729,6 +2762,13 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <div class="st-sec-head">
         <span class="st-sec-ico">📊</span>
         <div><h3>验证结果</h3><p id="warpScanSummary">尚未验证。</p></div>
+      </div>
+      <div class="warp-passrate" id="warpPassRate" style="display:none">
+        <div class="warp-passrate-main">
+          <b id="warpPassRateValue">0%</b>
+          <span id="warpPassRateText"></span>
+        </div>
+        <div class="warp-passrate-sub" id="warpPassRateBreakdown"></div>
       </div>
       <div class="table-scroll" style="max-height:420px;overflow:auto">
         <table class="nd-table">
@@ -2747,6 +2787,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <span class="st-sec-ico">📋</span>
         <div><h3>已生成的节点</h3><p>可复制单条 YAML，或生成包含全部节点的完整配置（包含私钥，请勿外泄）。</p></div>
       </div>
+      <div class="st-hint" id="warpLegacySniHint" style="display:none;color:var(--warn);margin-bottom:10px"></div>
       <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
         <button type="button" class="btn btn-primary btn-sm" id="warpConfigBtn" onclick="downloadWarpLabConfig()">生成所有节点的 mihomo 配置</button>
       </div>
@@ -3243,22 +3284,6 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <button type="button" class="btn btn-sm" id="taskCancelBtn" onclick="cancelWarpScan()">取消</button>
       </div>
       <div id="progressResult" class="task-result" style="display:none"></div>
-    </div>
-  </div>
-</div>
-
-<!-- WARP SNI 修改弹窗（默认只读，点“修改”才打开） -->
-<div class="modal-overlay" id="warpSniModal">
-  <div class="modal-content" style="max-width:480px">
-    <div class="modal-header"><h3>修改 SNI</h3><button class="modal-close" onclick="closeModal('warpSniModal')"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
-    <div class="modal-body">
-      <p class="st-hint" style="margin:0 0 12px">Cloudflare 官方建议保持默认（<code>consumer-masque.cloudflareclient.com</code>）。仅在默认 SNI 被针对性阻断时尝试修改；填错会直接导致 TLS 握手失败。</p>
-      <input class="st-input" id="warpSniInput" placeholder="consumer-masque.cloudflareclient.com" style="width:100%;font-family:var(--font-mono);font-size:12px">
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap">
-        <button type="button" class="btn btn-sm" onclick="resetWarpSni()">恢复默认</button>
-        <button type="button" class="btn btn-sm" onclick="closeModal('warpSniModal')">取消</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="saveWarpSni()">保存</button>
-      </div>
     </div>
   </div>
 </div>
@@ -6649,7 +6674,7 @@ let warpLabState = {
   account: null,
   nodes: [],
   defaults: {
-    endpoints: [], sni: '', ports: [], defaultPorts: [],
+    endpoints: [], sni: '', sniOptions: [], legacySnis: [], ports: [], defaultPorts: [],
     h3Ips: [], h2Subnets: [], defaultSample: 8, maxCombos: 150,
   },
   lastScan: null,
@@ -6676,7 +6701,17 @@ async function loadWarpLab() {
       lastScan: d.lastScan || null,
     };
     try {
-      warpLabSni = localStorage.getItem(WARP_SNI_STORAGE_KEY) || '';
+      const stored = (localStorage.getItem(WARP_SNI_STORAGE_KEY) || '').trim();
+      const legacy = Array.isArray(warpLabState.defaults.legacySnis)
+        ? warpLabState.defaults.legacySnis
+        : ['consumer-masque.cloudflareclient.com'];
+      if (stored && legacy.includes(stored)) {
+        // 旧版默认值已不再推荐；升级后自动回到新的推荐值。
+        localStorage.removeItem(WARP_SNI_STORAGE_KEY);
+        warpLabSni = '';
+      } else {
+        warpLabSni = stored;
+      }
     } catch {
       warpLabSni = '';
     }
@@ -6729,47 +6764,98 @@ function renderWarpLab() {
         </tr>`).join('');
     }
   }
+  const legacyHint = document.getElementById('warpLegacySniHint');
+  if (legacyHint) {
+    const legacy = Array.isArray(warpLabState.defaults.legacySnis)
+      ? warpLabState.defaults.legacySnis
+      : ['consumer-masque.cloudflareclient.com'];
+    const count = (warpLabState.nodes || []).filter((n) => legacy.includes(n.sni)).length;
+    legacyHint.style.display = count > 0 ? '' : 'none';
+    legacyHint.textContent = count > 0
+      ? `有 ${count} 个节点仍使用旧 SNI。建议重新验证并生成；旧节点不会自动改。`
+      : '';
+  }
   renderWarpScanResults(warpLabState.lastScan);
+  renderWarpLastScanNote(warpLabState.lastScan);
 }
 
-// ---- SNI：默认只读，点“修改”才弹窗 ----
+// ---- SNI：下拉预设 + 自定义，选择即生效 ----
+const WARP_SNI_CUSTOM = '__custom__';
+
 function getWarpSni() {
-  return (warpLabSni || warpLabState.defaults.sni || '').trim();
+  const sel = document.getElementById('warpSniSelect');
+  const custom = document.getElementById('warpSniCustom');
+  if (sel && sel.value === WARP_SNI_CUSTOM) {
+    return ((custom && custom.value) || '').trim();
+  }
+  if (sel && sel.value) return sel.value;
+  return ((warpLabState.defaults && warpLabState.defaults.sni) || '').trim();
+}
+
+function warpSniOptions() {
+  const opts = warpLabState.defaults && Array.isArray(warpLabState.defaults.sniOptions)
+    ? warpLabState.defaults.sniOptions
+    : [];
+  return opts.length ? opts : [{ value: 'speed.cloudflare.com', label: 'speed.cloudflare.com（推荐）' }];
 }
 
 function renderWarpSni() {
-  const el = document.getElementById('warpSniValue');
-  if (!el) return;
-  const def = (warpLabState.defaults.sni || '').trim();
-  const cur = getWarpSni();
-  el.textContent = cur + (cur && cur === def ? '（默认）' : cur ? '（已自定义）' : '');
+  const sel = document.getElementById('warpSniSelect');
+  const custom = document.getElementById('warpSniCustom');
+  const hint = document.getElementById('warpSniHint');
+  if (!sel) return;
+  const def = ((warpLabState.defaults && warpLabState.defaults.sni) || 'speed.cloudflare.com').trim();
+  const opts = warpSniOptions();
+  const cur = (warpLabSni || def).trim();
+  const known = opts.some((o) => o.value === cur);
+  sel.innerHTML = opts.map((o) =>
+    `<option value="${escHtml(o.value)}">${escHtml(o.label || o.value)}</option>`
+  ).join('') + `<option value="${WARP_SNI_CUSTOM}">自定义…</option>`;
+  if (known) {
+    sel.value = cur;
+    if (custom) { custom.value = ''; custom.style.display = 'none'; }
+  } else {
+    sel.value = WARP_SNI_CUSTOM;
+    if (custom) { custom.value = cur; custom.style.display = ''; }
+  }
+  if (hint) {
+    hint.textContent = known
+      ? (cur === def ? '推荐值。SNI 只影响握手伪装，不决定出口国家。' : 'SNI 只影响握手伪装，不决定出口国家。')
+      : '自定义 SNI：必须是能直连、能通过 Cloudflare 边缘握手的域名。';
+  }
 }
 
-function openWarpSniModal() {
-  const input = document.getElementById('warpSniInput');
-  if (input) input.value = getWarpSni();
-  showModal('warpSniModal');
-}
-
-function saveWarpSni() {
-  const v = (document.getElementById('warpSniInput')?.value || '').trim();
-  if (!v) { toast('SNI 不能为空', 'error'); return; }
-  if (/\s/.test(v) || v.length > 253) { toast('SNI 格式不正确', 'error'); return; }
-  warpLabSni = v;
-  try { localStorage.setItem(WARP_SNI_STORAGE_KEY, v); } catch { /* ignore */ }
+function onWarpSniChange() {
+  const sel = document.getElementById('warpSniSelect');
+  const custom = document.getElementById('warpSniCustom');
+  if (!sel) return;
+  if (sel.value === WARP_SNI_CUSTOM) {
+    if (custom) {
+      custom.style.display = '';
+      if (!custom.value) custom.value = (warpLabState.defaults && warpLabState.defaults.sni) || 'speed.cloudflare.com';
+      custom.focus();
+    }
+    warpLabSni = (custom && custom.value) || '';
+  } else {
+    if (custom) custom.style.display = 'none';
+    warpLabSni = sel.value;
+  }
+  persistWarpSni();
   renderWarpSni();
-  closeModal('warpSniModal');
-  toast('SNI 已更新（仅本页）');
 }
 
-function resetWarpSni() {
-  warpLabSni = (warpLabState.defaults.sni || '').trim();
-  try { localStorage.removeItem(WARP_SNI_STORAGE_KEY); } catch { /* ignore */ }
-  const input = document.getElementById('warpSniInput');
-  if (input) input.value = warpLabSni;
-  renderWarpSni();
-  closeModal('warpSniModal');
-  toast('已恢复默认 SNI');
+function onWarpSniCustomInput() {
+  const custom = document.getElementById('warpSniCustom');
+  warpLabSni = ((custom && custom.value) || '').trim();
+  persistWarpSni();
+}
+
+function persistWarpSni() {
+  try {
+    const def = ((warpLabState.defaults && warpLabState.defaults.sni) || '').trim();
+    if (!warpLabSni || warpLabSni === def) localStorage.removeItem(WARP_SNI_STORAGE_KEY);
+    else localStorage.setItem(WARP_SNI_STORAGE_KEY, warpLabSni);
+  } catch { /* ignore */ }
 }
 
 // ---- 选项与预估 ----
@@ -6784,7 +6870,10 @@ function collectWarpScanOptions(selfcheck) {
     .filter((n) => Number.isInteger(n) && n > 0);
   if (!selfcheck && !ports.length) throw new Error('至少选择一个端口');
   const sample = Math.max(1, Math.min(32, Number(document.getElementById('warpSample')?.value) || 8));
-  return { protocols, ports, samplePerSubnet: sample, selfcheck: !!selfcheck, sni: getWarpSni() };
+  const sni = getWarpSni();
+  if (!sni) throw new Error('请选择或填写 SNI');
+  if (/\s/.test(sni) || sni.length > 253) throw new Error('SNI 格式不正确');
+  return { protocols, ports, samplePerSubnet: sample, selfcheck: !!selfcheck, sni };
 }
 
 function updateWarpScanEstimate() {
@@ -6857,7 +6946,8 @@ function renderWarpTaskLog(results) {
 
 function updateWarpScanTask(job) {
   setWarpTaskProgress(job.processed, job.total);
-  updateProgress(`已测 ${job.processed}/${job.total} · 存活 ${job.alive} · 失败 ${job.failed} · 不确定 ${job.unknown}`);
+  const rate = job.total > 0 ? Math.round((job.alive / job.total) * 100) : 0;
+  updateProgress(`已测 ${job.processed}/${job.total} · 存活 ${job.alive}（${rate}%） · 失败 ${job.failed} · 不确定 ${job.unknown}`);
   renderWarpTaskLog(job.results);
 }
 
@@ -6911,6 +7001,7 @@ async function pollWarpScan(jobId, selfcheck) {
     if (job.state !== 'running') {
       warpLabState.lastScan = job;
       renderWarpScanResults(job);
+      renderWarpLastScanNote(job);
       const ok = job.state === 'success';
       const cancelled = job.state === 'cancelled';
       finishTaskWindow(
@@ -6947,17 +7038,19 @@ async function cancelWarpScan() {
 }
 
 function renderWarpScanModalResult(job) {
+  const st = warpScanStats(job);
   const rows = [
-    taskRow('候选组合', taskNum(job.total)),
-    taskRow('已测', taskNum(job.processed)),
-    taskRow('存活', taskNum(job.alive)),
-    taskRow('失败', taskNum(job.failed)),
-    taskRow('不确定', taskNum(job.unknown)),
+    taskRow('通过率', escHtml(st.rate + '%')),
+    taskRow('存活 / 候选', `${taskNum(st.alive)} / ${taskNum(st.total)}`),
+    taskRow('H3', st.h3.total ? escHtml(`${st.h3.alive}/${st.h3.total}（${st.h3.rate}%）`) : '—'),
+    taskRow('H2', st.h2.total ? escHtml(`${st.h2.alive}/${st.h2.total}（${st.h2.rate}%）`) : '—'),
+    taskRow('SNI', taskNum(job.sni)),
   ];
   const ok = job.state === 'success';
   const cancelled = job.state === 'cancelled';
   let html = `<div class="task-result-title ${ok ? 'ok' : 'err'}">${ok ? '✅ 端点验证完成' : cancelled ? '已取消' : '❌ 端点验证未完成'}</div>`;
   html += `<div class="task-result-grid">${rows.join('')}</div>`;
+  html += `<div class="task-result-note">通过率 = 存活 / 候选；H3 固定 4 个地址，H2 为两个 /24 的采样。</div>`;
   html += `<div class="task-result-note">验证从本机网络发起，只证明端点“活着、能传数据”，<b>不代表中国墙内可用</b>；墙内可达性由客户端实际连接时体现。</div>`;
   if (job.error) html += `<div class="task-result-note">原因：${escHtml(job.error)}</div>`;
   if (job.state === 'failed' && job.alive === 0 && job.unknown > 0) {
@@ -6981,6 +7074,73 @@ function renderWarpScanModalResult(job) {
   return html;
 }
 
+function warpScanStats(job) {
+  const results = Array.isArray(job && job.results) ? job.results : [];
+  const total = Number(job && job.total) || results.length;
+  const alive = typeof (job && job.alive) === 'number'
+    ? job.alive
+    : results.filter((r) => r.status === 'alive').length;
+  const rate = total > 0 ? Math.round((alive / total) * 100) : 0;
+  const by = (transport) => {
+    const list = results.filter((r) => r.transport === transport);
+    const ok = list.filter((r) => r.status === 'alive').length;
+    return { alive: ok, total: list.length, rate: list.length ? Math.round((ok / list.length) * 100) : 0 };
+  };
+  const latencies = results
+    .filter((r) => r.status === 'alive' && typeof r.latency === 'number')
+    .map((r) => r.latency);
+  return {
+    total,
+    alive,
+    failed: Number(job && job.failed) || 0,
+    unknown: Number(job && job.unknown) || 0,
+    rate,
+    h2: by('h2'),
+    h3: by('h3'),
+    best: latencies.length ? Math.min(...latencies) : null,
+    sni: (job && job.sni) || '',
+  };
+}
+
+function renderWarpPassRate(job) {
+  const box = document.getElementById('warpPassRate');
+  if (!box) return;
+  if (!job || !Array.isArray(job.results) || job.results.length === 0) {
+    box.style.display = 'none';
+    return;
+  }
+  const st = warpScanStats(job);
+  box.style.display = '';
+  box.classList.toggle('is-warn', st.rate > 0 && st.rate < 40);
+  box.classList.toggle('is-bad', st.rate === 0);
+  const value = document.getElementById('warpPassRateValue');
+  const text = document.getElementById('warpPassRateText');
+  const breakdown = document.getElementById('warpPassRateBreakdown');
+  if (value) value.textContent = st.rate + '%';
+  if (text) text.textContent = `存活 ${st.alive} / ${st.total}`;
+  if (breakdown) {
+    const parts = [];
+    if (st.h3.total) parts.push(`H3 <b>${st.h3.alive}/${st.h3.total}</b> · ${st.h3.rate}%`);
+    if (st.h2.total) parts.push(`H2 <b>${st.h2.alive}/${st.h2.total}</b> · ${st.h2.rate}%`);
+    if (st.best != null) parts.push(`最快 <b>${st.best} ms</b>`);
+    if (st.sni) parts.push(`SNI <code>${escHtml(st.sni)}</code>`);
+    breakdown.innerHTML = parts.map((p) => `<span>${p}</span>`).join('');
+  }
+}
+
+function renderWarpLastScanNote(job) {
+  const el = document.getElementById('warpLastScanNote');
+  if (!el) return;
+  if (!job || !job.finishedAt || !Array.isArray(job.results) || job.results.length === 0) {
+    el.style.display = 'none';
+    return;
+  }
+  const st = warpScanStats(job);
+  const when = new Date(job.finishedAt).toLocaleString('zh-CN', { hour12: false });
+  el.style.display = '';
+  el.innerHTML = `上次验证：<b>${st.rate}%</b> 通过（存活 ${st.alive}/${st.total}） · SNI <code>${escHtml(st.sni || '—')}</code> · ${escHtml(when)}`;
+}
+
 function renderWarpScanResults(job) {
   const card = document.getElementById('warpScanCard');
   const body = document.getElementById('warpScanBody');
@@ -6988,17 +7148,20 @@ function renderWarpScanResults(job) {
   if (!card || !body) return;
   if (!job || !Array.isArray(job.results) || job.results.length === 0) {
     card.style.display = 'none';
+    renderWarpPassRate(job);
     return;
   }
   card.style.display = '';
+  renderWarpPassRate(job);
   const rank = (s) => (s === 'alive' ? 0 : s === 'failed' ? 1 : 2);
   const sorted = [...job.results].sort((a, b) => {
     if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status);
     return (a.latency ?? 1e9) - (b.latency ?? 1e9);
   });
   const when = job.finishedAt ? new Date(job.finishedAt).toLocaleString('zh-CN', { hour12: false }) : '';
+  const st = warpScanStats(job);
   if (summary) {
-    summary.textContent = `候选 ${job.total} · 存活 ${job.alive} · 失败 ${job.failed} · 不确定 ${job.unknown}${when ? ' · ' + when : ''}`;
+    summary.textContent = `通过率 ${st.rate}% · 候选 ${st.total} · 存活 ${st.alive} · 失败 ${st.failed} · 不确定 ${st.unknown}${st.sni ? ' · SNI ' + st.sni : ''}${when ? ' · ' + when : ''}`;
   }
   body.innerHTML = sorted.map((r) => {
     const status = r.status === 'alive'

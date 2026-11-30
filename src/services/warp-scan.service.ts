@@ -88,7 +88,7 @@ export interface WarpScanOptions {
   samplePerSubnet?: number;
   /** 自检：固定 4 个 IP × {h2,h3} × 443，共 8 组 */
   selfcheck?: boolean;
-  /** TLS SNI；缺省用官方默认值 */
+  /** TLS SNI；缺省用页面默认值（speed.cloudflare.com） */
   sni?: string;
 }
 
@@ -104,6 +104,8 @@ export interface WarpScanJobPublic {
   startedAt: number;
   finishedAt: number | null;
   error: string | null;
+  /** 本次验证实际使用的 SNI；用于页面对比不同 SNI 的通过率 */
+  sni: string;
   results: WarpScanResult[];
 }
 
@@ -237,6 +239,7 @@ function publicJob(job: WarpScanJob): WarpScanJobPublic {
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
     error: job.error,
+    sni: job.sni,
     results: job.results,
   };
 }

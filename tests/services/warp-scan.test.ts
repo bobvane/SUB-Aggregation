@@ -118,6 +118,20 @@ describe('任务生命周期', () => {
     expect(done?.results).toHaveLength(8);
   });
 
+  it('任务快照带本次实际使用的 SNI，页面可对比通过率', async () => {
+    const runner: WarpScanRunner = async (_a, candidates, ctx) => {
+      for (const c of candidates) {
+        ctx.onResult({ ...c, status: 'alive', latency: 20, error: null, attempts: 1 });
+      }
+      return { coreOk: true, error: null };
+    };
+    setWarpScanRunnerForTest(runner);
+    const job = startWarpScan(account, { selfcheck: true, sni: 'www.cloudflare.com' });
+    expect(job.sni).toBe('www.cloudflare.com');
+    const done = await waitForWarpScanJob(job.id);
+    expect(done?.sni).toBe('www.cloudflare.com');
+  });
+
   it('runner 返回 coreOk=false → failed，并保留 unknown 结果', async () => {
     const runner: WarpScanRunner = async (_a, candidates, ctx) => {
       for (const c of candidates) {
