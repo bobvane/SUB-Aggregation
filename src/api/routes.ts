@@ -55,6 +55,7 @@ import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/cor
 import {
   WARP_LAB_DEFAULT_ENDPOINTS,
   WARP_LAB_DEFAULT_SNI,
+  buildWarpLabMihomoConfig,
   clearWarpLab,
   generateMasqueNodes,
   generateMasqueNodesFromItems,
@@ -70,6 +71,7 @@ import {
   HOME_LAB_DEFAULT_INTERVAL_HOURS,
   HOME_LAB_DEFAULT_SOURCE_URL,
   HOME_LAB_MAX_NODES,
+  buildHomeLabMihomoConfig,
   clearHomeLab,
   fetchHomeLabOvpn,
   readHomeLabNodes,
@@ -1206,6 +1208,27 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({ success: true, data: { ovpn } });
   });
 
+  // 生成选中中继的完整 mihomo 配置（供 Clash 测试用）
+  app.post('/api/home-lab/config', requireAuth(auth), async (c) => {
+    const body = await readBody<{ ids?: unknown }>(c);
+    const ids = Array.isArray(body.ids)
+      ? body.ids.filter((x): x is string => typeof x === 'string').slice(0, 300)
+      : undefined;
+    try {
+      const result = await buildHomeLabMihomoConfig(
+        storage,
+        http.asFetch('subscription'),
+        ids
+      );
+      return c.json({ success: true, data: result });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'HOME_LAB_CONFIG_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
   app.post('/api/home-lab/fetch', requireAuth(auth), sensitiveOpRateLimit, async (c) => {
     try {
       const result = await refreshHomeLab(
@@ -1285,6 +1308,26 @@ export function createApp(deps: AppDeps): Hono {
         lastScan,
       },
     });
+  });
+
+  // 生成包含所有已生成 WARP 节点的完整 mihomo 配置
+  app.get('/api/warp-lab/config', requireAuth(auth), async (c) => {
+    const nodes = await readWarpLabNodes(storage);
+    if (nodes.length === 0) {
+      return c.json(
+        { success: false, error: { code: 'WARP_NO_NODES', message: '请先生成 WARP 节点' } },
+        400
+      );
+    }
+    try {
+      const yaml = buildWarpLabMihomoConfig(nodes);
+      return c.json({ success: true, data: { yaml, nodeCount: nodes.length } });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'WARP_CONFIG_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
   });
 
   app.post('/api/warp-lab/register', requireAuth(auth), sensitiveOpRateLimit, async (c) => {

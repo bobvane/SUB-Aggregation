@@ -2628,10 +2628,12 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           <option value="unknown">未知</option>
         </select>
         <span class="st-hint" id="homeLabFilterInfo"></span>
+        <button type="button" class="btn btn-primary btn-sm" id="homeLabConfigBtn" onclick="downloadHomeLabConfig()">生成选中中继的 mihomo 配置</button>
+        <span class="st-hint" id="homeLabSelectedInfo">已选 0</span>
       </div>
       <div class="table-scroll" style="max-height:560px;overflow:auto">
         <table class="nd-table">
-          <thead><tr><th>国家</th><th>IP</th><th>端口</th><th>连接方式</th><th>运营商</th><th>分类</th><th>置信度</th><th>自报延迟</th><th>端口可达</th><th>操作</th></tr></thead>
+          <thead><tr><th style="width:36px"><input type="checkbox" id="homeLabSelectAll" onclick="toggleHomeLabSelectAll(this)"></th><th>国家</th><th>IP</th><th>端口</th><th>连接方式</th><th>运营商</th><th>分类</th><th>置信度</th><th>自报延迟</th><th>端口可达</th><th>操作</th></tr></thead>
           <tbody id="homeLabBody"></tbody>
         </table>
       </div>
@@ -2650,6 +2652,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div>• 「端口可达」只对 OpenVPN/TCP 中继有意义；UDP 中继显示「UDP（需隧道）」，不能用 TCP 探测。</div>
         <div>• 使用方式：点「配置」复制 .ovpn，用 OpenVPN 客户端或 mihomo <code>type: openvpn</code> 导入；无需用户名/密码，认证在证书里。</div>
         <div>• 如果「配置」提示未缓存，点一次「立即拉取」刷新列表即可（升级前的旧数据没有 .ovpn 缓存）。</div>
+        <div>• 「配置」是单条原始 .ovpn（给 OpenVPN 客户端）；勾选若干中继后点「生成选中中继的 mihomo 配置」，会下载只包含选中项的完整配置（<code>type: openvpn</code>）。</div>
         <div>• 当前只做 TCP 端口探测，不做 OpenVPN 隧道/测速；两者后续再加。</div>
         <div>• VPN Gate 中继质量参差、寿命短，建议间隔 12 小时以上。</div>
       </div>
@@ -2764,7 +2767,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
     <div class="card st-section fade-up">
       <div class="st-sec-head">
         <span class="st-sec-ico">📋</span>
-        <div><h3>已生成的节点</h3><p>可复制每条的 mihomo YAML（包含私钥，请勿外泄）。</p></div>
+        <div><h3>已生成的节点</h3><p>可复制单条 YAML，或生成包含全部节点的完整配置（包含私钥，请勿外泄）。</p></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:10px">
+        <button type="button" class="btn btn-primary btn-sm" id="warpConfigBtn" onclick="downloadWarpLabConfig()">生成所有节点的 mihomo 配置</button>
       </div>
       <div class="table-scroll" style="max-height:420px;overflow:auto">
         <table class="nd-table">
@@ -6309,6 +6315,7 @@ const HOME_LAB_CLASS_COLORS = {
 
 let homeLabState = { settings: null, nodes: [], defaults: null };
 let homeLabFiltered = [];
+let homeLabSelected = new Set();
 
 function fmtHomeLabTime(ts) {
   if (!ts) return '—';
@@ -6337,6 +6344,9 @@ async function loadHomeLab() {
 function renderHomeLab() {
   const s = homeLabState.settings || {};
   const nodes = homeLabState.nodes || [];
+  // 列表刷新后，清掉已经不存在的中继选择
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  homeLabSelected = new Set([...homeLabSelected].filter((id) => nodeIds.has(id)));
 
   const enabledEl = document.getElementById('homeLabEnabled');
   if (enabledEl) enabledEl.checked = !!s.enabled;
@@ -6418,6 +6428,13 @@ function renderHomeLab() {
       : '尚未拉取。';
   }
   homeLabFiltered = filtered;
+  const selectAll = document.getElementById('homeLabSelectAll');
+  if (selectAll) {
+    selectAll.checked =
+      filtered.length > 0 && filtered.every((n) => homeLabSelected.has(n.id));
+  }
+  const selectedInfo = document.getElementById('homeLabSelectedInfo');
+  if (selectedInfo) selectedInfo.textContent = \`已选 \${homeLabSelected.size}\`;
   const filterInfo = document.getElementById('homeLabFilterInfo');
   if (filterInfo) filterInfo.textContent = \`显示 \${filtered.length} / \${nodes.length}\`;
 
@@ -6448,6 +6465,7 @@ function renderHomeLab() {
           ? ''
           : \`<button type="button" class="btn btn-sm" onclick="testHomeLabNode('\${escHtml(n.id)}')">测试</button>\`;
       return \`<tr>
+        <td><input type="checkbox" class="hl-check" data-id="\${escHtml(n.id)}" \${homeLabSelected.has(n.id) ? 'checked' : ''} onchange="toggleHomeLabSelection('\${escHtml(n.id)}', this.checked)"></td>
         <td>\${escHtml(n.countryShort || '—')}</td>
         <td style="font-family:var(--font-mono);font-size:12px">\${escHtml(n.ip)}</td>
         <td>\${n.port}</td>
@@ -6457,7 +6475,7 @@ function renderHomeLab() {
         <td>\${n.confidence != null ? n.confidence + '%' : '—'}</td>
         <td>\${ping}</td>
         <td>\${tcp}</td>
-        <td style="white-space:nowrap">\${testBtn} <button type="button" class="btn btn-sm" onclick="copyHomeLabOvpn('\${escHtml(n.id)}')">配置</button></td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap">\${testBtn}<button type="button" class="btn btn-sm" onclick="copyHomeLabOvpn('\${escHtml(n.id)}')">配置</button></div></td>
       </tr>\`;
     })
     .join('');
@@ -6539,6 +6557,70 @@ async function copyHomeLabOvpn(id) {
     copyText(ovpn, 'OpenVPN 配置已复制（含证书/私钥，请勿外泄）');
   } catch (e) {
     toast('获取配置失败：' + ((e && e.message) || '未知错误'), 'error');
+  }
+}
+
+function toggleHomeLabSelection(id, checked) {
+  if (checked) homeLabSelected.add(id);
+  else homeLabSelected.delete(id);
+  const info = document.getElementById('homeLabSelectedInfo');
+  if (info) info.textContent = \`已选 \${homeLabSelected.size}\`;
+  const all = document.getElementById('homeLabSelectAll');
+  if (all) {
+    all.checked =
+      homeLabFiltered.length > 0 &&
+      homeLabFiltered.every((n) => homeLabSelected.has(n.id));
+  }
+}
+
+function toggleHomeLabSelectAll(el) {
+  for (const n of homeLabFiltered) {
+    if (el.checked) homeLabSelected.add(n.id);
+    else homeLabSelected.delete(n.id);
+  }
+  renderHomeLab();
+}
+
+function downloadTextFile(text, filename) {
+  const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadHomeLabConfig() {
+  const ids = [...homeLabSelected];
+  if (!ids.length) {
+    toast('请先勾选要导出的中继', 'error');
+    return;
+  }
+  const btn = document.getElementById('homeLabConfigBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+  }
+  try {
+    const res = await api('/home-lab/config', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+      timeout: 120000,
+    });
+    const d = (res && res.data) || {};
+    if (!d.yaml) throw new Error('服务端未返回配置');
+    downloadTextFile(d.yaml, 'home-lab.yaml');
+    toast(\`已生成 \${d.included || 0} 个（已选 \${ids.length}，跳过 \${d.skipped || 0}），已下载 home-lab.yaml\`);
+  } catch (e) {
+    toast('生成 mihomo 配置失败：' + ((e && e.message) || '未知错误'), 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '生成选中中继的 mihomo 配置';
+    }
   }
 }
 
@@ -7033,6 +7115,28 @@ function copyWarpLabYaml(id) {
   const node = (warpLabState.nodes || []).find((n) => n.id === id);
   if (!node) return;
   copyText(node.yaml, '节点 YAML 已复制（含私钥，请勿外泄）');
+}
+
+async function downloadWarpLabConfig() {
+  const btn = document.getElementById('warpConfigBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+  }
+  try {
+    const res = await api('/warp-lab/config', { timeout: 30000 });
+    const d = (res && res.data) || {};
+    if (!d.yaml) throw new Error('服务端未返回配置');
+    downloadTextFile(d.yaml, 'warp-lab.yaml');
+    toast(\`已生成 \${d.nodeCount || 0} 个 WARP 节点，已下载 warp-lab.yaml\`);
+  } catch (e) {
+    toast('生成 mihomo 配置失败：' + ((e && e.message) || '未知错误'), 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '生成所有节点的 mihomo 配置';
+    }
+  }
 }
 
 const ST_ICON_PLUG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>';

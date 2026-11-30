@@ -59,11 +59,17 @@
 
 > **验证视角**：验证从「运行本项目的这台机器」发起。若项目部署在境外 VPS，只能证明端点「活着、能握手、能传数据」，**不能证明中国墙内可用**。页面与结果弹窗都会标注这一点。
 
+## 4.1 生成完整配置（v2.51.3）
+
+「已生成的节点」右侧有「生成所有节点的 mihomo 配置」按钮：下载 `warp-lab.yaml`，内容为
+`mixed-port: 7890` + 全部 masque 节点 + `PROXY/AUTO` 组 + `MATCH,PROXY`，可直接导入 Clash / mihomo。
+
 ## 5. 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/warp-lab/status` | 设备状态（脱敏）+ 已生成节点 + 默认值 + 最近一次验证结果 |
+| GET | `/api/warp-lab/config` | 生成包含全部已生成节点的完整 mihomo 配置 |
 | POST | `/api/warp-lab/register` | 注册/重新注册 MASQUE 设备；清空旧节点 |
 | POST | `/api/warp-lab/scan` | 启动发现+验证任务；返回 `jobId` |
 | GET | `/api/warp-lab/scan/:jobId` | 轮询任务进度与结果 |

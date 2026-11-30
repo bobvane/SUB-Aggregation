@@ -18,6 +18,7 @@
 import net from 'node:net';
 import type { FetchFn } from '@/engine/http-client';
 import type { KVStorage } from '@/storage/kv';
+import { buildStandaloneMihomoConfig } from '@/services/lab-mihomo.service';
 
 export const HOME_LAB_SETTINGS_KEY = 'home_lab:settings';
 export const HOME_LAB_NODES_KEY = 'home_lab:nodes';
@@ -326,6 +327,193 @@ export function extractOpenVpnRemote(profile: string): {
     ip: remote ? remote[1] : null,
     port: remote ? Number(remote[2]) : null,
     proto: protoMatch ? (protoMatch[1].toLowerCase() as 'tcp' | 'udp') : 'unknown',
+  };
+}
+
+export interface OpenVpnProfile {
+  server: string;
+  port: number;
+  proto: 'tcp' | 'udp';
+  ca: string;
+  cert?: string;
+  key?: string;
+  tlsAuth?: string;
+  keyDirection?: string;
+  cipher?: string;
+  dataCiphers?: string[];
+  auth?: string;
+  compLzo?: string;
+  mtu?: number;
+}
+
+function extractTag(profile: string, tag: string): string | undefined {
+  const re = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i');
+  const m = re.exec(profile);
+  if (!m) return undefined;
+  const body = m[1].replace(/\r/g, '').trim();
+  return body || undefined;
+}
+
+/** 把 .ovpn 拆成 mihomo `type: openvpn` 需要的字段；无法转换返回 null */
+export function parseOpenVpnProfile(profile: string): OpenVpnProfile | null {
+  const remote = /^\s*remote\s+(\S+)\s+(\d+)/m.exec(profile);
+  const ca = extractTag(profile, 'ca');
+  if (!remote || !ca) return null;
+  const dev = /^\s*dev\s+(\S+)/im.exec(profile);
+  if (dev && dev[1].toLowerCase() !== 'tun') return null;
+
+  const proto = /^\s*proto\s+(tcp|udp)/im.exec(profile);
+  const cipher = /^\s*cipher\s+(\S+)/im.exec(profile)?.[1];
+  const dataCiphersRaw = /^\s*data-ciphers\s+(.+)$/im.exec(profile)?.[1];
+  const auth = /^\s*auth\s+(\S+)/im.exec(profile)?.[1];
+  const keyDirection = /^\s*key-direction\s+(\S+)/im.exec(profile)?.[1];
+  const compLzo = /^\s*comp-lzo\s+(\S+)/im.exec(profile)?.[1];
+  const mtuRaw = /^\s*mtu\s+(\d+)/im.exec(profile)?.[1];
+  const cert = extractTag(profile, 'cert');
+  const key = extractTag(profile, 'key');
+  const tlsAuth = extractTag(profile, 'tls-auth');
+
+  return {
+    server: remote[1],
+    port: Number(remote[2]),
+    proto: proto ? (proto[1].toLowerCase() as 'tcp' | 'udp') : 'udp',
+    ca,
+    cert,
+    key,
+    tlsAuth,
+    keyDirection: keyDirection ?? (tlsAuth ? '1' : undefined),
+    cipher,
+    dataCiphers: dataCiphersRaw
+      ? dataCiphersRaw.split(/[:,\s]+/).filter(Boolean)
+      : undefined,
+    auth,
+    compLzo,
+    mtu: mtuRaw ? Number(mtuRaw) : undefined,
+  };
+}
+
+function openVpnProxyObject(
+  p: OpenVpnProfile,
+  name: string
+): Record<string, unknown> {
+  const proxy: Record<string, unknown> = {
+    name,
+    type: 'openvpn',
+    server: p.server,
+    port: p.port,
+    proto: p.proto,
+    udp: p.proto === 'udp',
+    ca: p.ca,
+    'handshake-timeout': 20,
+  };
+  if (p.cert) proxy.cert = p.cert;
+  if (p.key) proxy.key = p.key;
+  if (p.tlsAuth) proxy['tls-auth'] = p.tlsAuth;
+  if (p.keyDirection) proxy['key-direction'] = p.keyDirection;
+  if (p.cipher) proxy.cipher = p.cipher;
+  if (p.dataCiphers?.length) proxy['data-ciphers'] = p.dataCiphers;
+  if (p.auth) proxy.auth = p.auth;
+  if (p.compLzo) proxy['comp-lzo'] = p.compLzo;
+  if (p.mtu) proxy.mtu = p.mtu;
+  return proxy;
+}
+
+function uniqueLabName(base: string, used: Set<string>): string {
+  let name = base;
+  let i = 2;
+  while (used.has(name)) {
+    name = `${base}-${i}`;
+    i++;
+  }
+  used.add(name);
+  return name;
+}
+
+export interface HomeLabMihomoConfig {
+  yaml: string;
+  total: number;
+  included: number;
+  skipped: number;
+}
+
+/**
+ * 生成包含「所有中继」的完整 mihomo 配置。
+ * 旧数据没有缓存 .ovpn 时，会先从源补一次。
+ */
+export async function buildHomeLabMihomoConfig(
+  kv: KVStorage,
+  sourceFetch: FetchFn,
+  ids?: string[]
+): Promise<HomeLabMihomoConfig> {
+  const allNodes = await readHomeLabNodes(kv);
+  // 传了 ids 就只导出选中的；没传（API 直接调用）才导出全部
+  const wanted = Array.isArray(ids) ? new Set(ids) : null;
+  const nodes = wanted ? allNodes.filter((n) => wanted.has(n.id)) : allNodes;
+  if (nodes.length === 0) {
+    throw new Error(wanted ? '没有选中的中继' : '中继列表为空，请先拉取');
+  }
+
+  const profiles = new Map<string, string>();
+  let missing = false;
+  for (const n of nodes) {
+    const p = await readHomeLabOvpn(kv, n.id);
+    if (p) profiles.set(n.id, p);
+    else missing = true;
+  }
+  if (missing) {
+    try {
+      const settings = await readHomeLabSettings(kv);
+      const res = await sourceFetch(settings.sourceUrl, {
+        headers: { 'User-Agent': 'SUB-Aggregation-HomeLab/1.0' },
+        signal: AbortSignal.timeout(30000),
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text.length <= HOME_LAB_MAX_CSV_BYTES) {
+          const { nodes: raw } = parseVpnGateCsv(text);
+          await Promise.all(
+            raw.map((n) =>
+              n.profile
+                ? kv.put(HOME_LAB_OVPN_PREFIX + n.id, n.profile)
+                : Promise.resolve()
+            )
+          );
+          for (const n of raw) {
+            if (n.profile) profiles.set(n.id, n.profile);
+          }
+        }
+      }
+    } catch {
+      // 用已有缓存
+    }
+  }
+
+  const proxies: Record<string, unknown>[] = [];
+  const used = new Set<string>();
+  let skipped = 0;
+  for (const n of nodes) {
+    const profile = profiles.get(n.id);
+    if (!profile) {
+      skipped++;
+      continue;
+    }
+    const p = parseOpenVpnProfile(profile);
+    if (!p) {
+      skipped++;
+      continue;
+    }
+    const name = uniqueLabName(
+      `OpenVPN-${n.countryShort || 'XX'}-${n.ip}-${n.port}`,
+      used
+    );
+    proxies.push(openVpnProxyObject(p, name));
+  }
+  if (proxies.length === 0) throw new Error('没有可转换的 OpenVPN 中继配置');
+  return {
+    yaml: buildStandaloneMihomoConfig(proxies),
+    total: nodes.length,
+    included: proxies.length,
+    skipped,
   };
 }
 

@@ -11,7 +11,9 @@
  */
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { parse } from 'yaml';
 import type { FetchFn } from '@/engine/http-client';
+import { buildStandaloneMihomoConfig } from '@/services/lab-mihomo.service';
 
 export const WARP_LAB_ACCOUNT_KEY = 'warp_lab:account';
 export const WARP_LAB_NODES_KEY = 'warp_lab:nodes';
@@ -230,6 +232,31 @@ export function generateMasqueNodesFromItems(
   }
   if (nodes.length === 0) throw new Error('至少需要一个有效端点');
   return nodes;
+}
+
+/**
+ * 生成包含所有已生成 WARP 节点的完整 mihomo 配置（v2.51.3）。
+ * 每条 node.yaml 是 `- name: ...` 的代理条目，解析后合并成一份标准配置。
+ */
+export function buildWarpLabMihomoConfig(nodes: WarpLabNode[]): string {
+  const proxies: Record<string, unknown>[] = [];
+  for (const node of nodes) {
+    try {
+      const parsed = parse(node.yaml);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length > 0 &&
+        parsed[0] &&
+        typeof parsed[0] === 'object'
+      ) {
+        proxies.push(parsed[0] as Record<string, unknown>);
+      }
+    } catch {
+      // 跳过无法解析的条目
+    }
+  }
+  if (proxies.length === 0) throw new Error('没有可用的 WARP 节点');
+  return buildStandaloneMihomoConfig(proxies);
 }
 
 export function maskWarpLabAccount(account: WarpLabAccount): Record<string, unknown> {

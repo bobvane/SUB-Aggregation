@@ -56,6 +56,14 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
 - v1 **不运行 OpenVPN 隧道/测速**；但刷新时会为每条中继保存 `.ovpn`，
   页面「配置」按钮可复制，用 OpenVPN 客户端或 mihomo `type: openvpn` 导入即可使用（无需用户名/密码）。
 
+## 3.2 生成 mihomo 配置
+
+- 在中继列表勾选若干条（支持全选），点「生成选中中继的 mihomo 配置」；
+- 服务端把选中的 `.ovpn` 转成 `type: openvpn`，并生成一份完整配置：
+  `mixed-port: 7890` + `proxies` + `PROXY/AUTO` 组 + `MATCH,PROXY`；
+- 下载 `home-lab.yaml`，可直接导入 Clash / mihomo；
+- 只导出勾选项，不是全部；`.ovpn` 缺失时会先从源补一次。
+
 ## 4. 住宅评分
 
 先调 **ip-api.com** 批量接口：
@@ -100,6 +108,7 @@ is_datacenter,is_vpn,is_proxy,is_tor,company.type,asn.type
 | GET | `/api/home-lab/ovpn/:id` | 读取单条中继的 `.ovpn`（含证书/私钥，需登录） |
 | POST | `/api/home-lab/settings` | 更新总开关 / 源地址 / 间隔 |
 | POST | `/api/home-lab/fetch` | 立即拉取（敏感操作限流） |
+| POST | `/api/home-lab/config` | 生成选中中继的完整 mihomo 配置（`{ ids }`） |
 | POST | `/api/home-lab/test` | 测试单个中继的端口连通 |
 | POST | `/api/home-lab/test-all` | 测试全部（并发 12） |
 | POST | `/api/home-lab/clear` | 清除设置、列表、情报缓存 |

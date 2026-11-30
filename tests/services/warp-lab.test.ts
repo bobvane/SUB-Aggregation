@@ -12,6 +12,7 @@ import type { FetchFn } from '@/engine/http-client';
 import {
   WARP_LAB_DEFAULT_SNI,
   buildMasqueYaml,
+  buildWarpLabMihomoConfig,
   clearWarpLab,
   generateMasqueNodes,
   generateMasqueNodesFromItems,
@@ -164,6 +165,23 @@ describe('按已验证端点生成节点（v2.50.4）', () => {
     expect(() =>
       generateMasqueNodesFromItems(account, [{ server: '1.2.3.4', port: 0, transport: 'h3' }])
     ).toThrow(/端口/);
+  });
+});
+
+describe('生成所有节点的 mihomo 配置（v2.51.3）', () => {
+  it('包含 H2/H3 两条 masque 节点与完整配置', () => {
+    const nodes = generateMasqueNodes(account, {
+      endpoints: ['162.159.198.1:443'],
+      h2: true,
+      h3: true,
+    });
+    const yaml = buildWarpLabMihomoConfig(nodes);
+    expect(yaml).toContain('type: masque');
+    expect(yaml).toContain('WARP-H2-01');
+    expect(yaml).toContain('WARP-H3-01');
+    expect(yaml).toContain('mixed-port: 7890');
+    expect(yaml).toContain('proxy-groups:');
+    expect(yaml).toContain('rules:');
   });
 });
 

@@ -11,6 +11,7 @@ import {
   HOME_LAB_NODES_KEY,
   HOME_LAB_OVPN_PREFIX,
   HOME_LAB_SETTINGS_KEY,
+  buildHomeLabMihomoConfig,
   classifyHomeLabNode,
   clearHomeLab,
   extractOpenVpnRemote,
@@ -218,6 +219,46 @@ describe('拉取与调度', () => {
     const ovpn = await fetchHomeLabOvpn(kv, 'kr-203.0.113.7-443', sourceFetch);
     expect(ovpn).toContain('remote 203.0.113.7 443');
     expect(await readHomeLabOvpn(kv, 'kr-203.0.113.7-443')).toContain('remote');
+  });
+
+  it('buildHomeLabMihomoConfig 生成包含所有中继的完整配置', async () => {
+    const kv = new MemoryKvAdapter();
+    await refreshHomeLab(kv, sourceFetch, intelFetch);
+    const config = await buildHomeLabMihomoConfig(kv, sourceFetch);
+    expect(config.included).toBe(1);
+    expect(config.yaml).toContain('type: openvpn');
+    expect(config.yaml).toContain('mixed-port: 7890');
+    expect(config.yaml).toContain('proxies:');
+    expect(config.yaml).toContain('proxy-groups:');
+    expect(config.yaml).toContain('rules:');
+  });
+
+  it('buildHomeLabMihomoConfig 只导出选中的中继', async () => {
+    const kv = new MemoryKvAdapter();
+    await refreshHomeLab(kv, sourceFetch, intelFetch);
+    const config = await buildHomeLabMihomoConfig(kv, sourceFetch, [
+      'kr-203.0.113.7-443',
+    ]);
+    expect(config.included).toBe(1);
+    expect(config.yaml).toContain('OpenVPN-KR-203.0.113.7-443');
+  });
+
+  it('选中的 id 不存在时抛错', async () => {
+    const kv = new MemoryKvAdapter();
+    await refreshHomeLab(kv, sourceFetch, intelFetch);
+    await expect(
+      buildHomeLabMihomoConfig(kv, sourceFetch, ['missing-id'])
+    ).rejects.toThrow(/选中/);
+  });
+
+  it('旧数据缺 .ovpn 时，生成配置会从源补取', async () => {
+    const kv = new MemoryKvAdapter();
+    await refreshHomeLab(kv, sourceFetch, intelFetch);
+    const keys = await kv.list(HOME_LAB_OVPN_PREFIX);
+    await Promise.all(keys.map((k) => kv.delete(k.key)));
+    const config = await buildHomeLabMihomoConfig(kv, sourceFetch);
+    expect(config.included).toBe(1);
+    expect(config.yaml).toContain('type: openvpn');
   });
 
   it('clearHomeLab 删除设置、列表、情报与 .ovpn', async () => {
