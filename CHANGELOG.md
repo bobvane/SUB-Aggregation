@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.51.7 — 2026-11-30
+
+WARP 实验配置按 ClashMi 模板补全：DNS、TUN、15 秒握手、自动组。
+
+- `warp-lab.yaml` 新增 `dns`（fake-ip + 国内 DNS + 境外 fallback）与 `tun`（gVisor、MTU 1280、DNS hijack），并打开 `ipv6`、`unified-delay`、`tcp-concurrent`。
+- MASQUE 节点与扫描临时配置的 `handshake-timeout` 从 5 秒改为 15 秒；扫描单次超时从 5 秒改为 15 秒，重试从 3 次改为 2 次。原因是 5 秒会把大量其实能通的节点误判为失败。
+- `AUTO` 组改为 `include-all: true` + `exclude-type: direct`；`PROXY` 组显式列出所有节点，方便手动选择。
+- 生成配置已用 `mihomo -t` 校验通过。
+- ClashMi 自己管理 TUN 时，可能仍以 ClashMi 的 TUN 设置为准；请把 ClashMi TUN MTU 从默认 4064 改为 1280。
+
 ## v2.51.6 — 2026-11-30
 
 新增独立「链式实验」页：WARP 入口 + 家宽出口。

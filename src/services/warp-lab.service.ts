@@ -11,9 +11,8 @@
  */
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import type { FetchFn } from '@/engine/http-client';
-import { buildStandaloneMihomoConfig } from '@/services/lab-mihomo.service';
 
 export const WARP_LAB_ACCOUNT_KEY = 'warp_lab:account';
 export const WARP_LAB_NODES_KEY = 'warp_lab:nodes';
@@ -177,7 +176,7 @@ export function buildMasqueYaml(
     '  congestion-controller: bbr',
     '  ip-stack:',
     '    mode: gvisor',
-    '  handshake-timeout: 5',
+    '  handshake-timeout: 15',
     '  udp: true'
   );
   return lines.join('\n');
@@ -285,7 +284,65 @@ export function buildWarpLabMihomoConfig(nodes: WarpLabNode[]): string {
     }
   }
   if (proxies.length === 0) throw new Error('没有可用的 WARP 节点');
-  return buildStandaloneMihomoConfig(proxies);
+  const names = proxies.map((p) => String(p.name));
+  return stringify(
+    {
+      'mixed-port': 7890,
+      'allow-lan': false,
+      mode: 'rule',
+      'log-level': 'info',
+      // WARP MASQUE 设备自带 IPv6 隧道地址；模板按 v2.51.7 打开。
+      ipv6: true,
+      'unified-delay': true,
+      'tcp-concurrent': true,
+      'external-controller': '127.0.0.1:9090',
+      dns: {
+        enable: true,
+        ipv6: true,
+        'enhanced-mode': 'fake-ip',
+        'fake-ip-range': '198.18.0.1/16',
+        'use-hosts': true,
+        nameserver: ['223.5.5.5', '119.29.29.29'],
+        fallback: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
+        'fallback-filter': {
+          geoip: true,
+          'geoip-code': 'CN',
+          ipcidr: ['240.0.0.0/4'],
+        },
+        'default-nameserver': ['223.5.5.5', '114.114.114.114'],
+      },
+      // 客户端自己管理 TUN 时会覆盖这一段；保留是为了给 mihomo/ClashMi
+      // 一个正确的默认 MTU，避免 ClashMi 默认 4064 造成大包黑洞。
+      tun: {
+        enable: true,
+        stack: 'gvisor',
+        'auto-route': true,
+        'auto-detect-interface': true,
+        mtu: 1280,
+        'dns-hijack': ['0.0.0.0:53'],
+      },
+      proxies,
+      'proxy-groups': [
+        {
+          name: 'PROXY',
+          type: 'select',
+          proxies: ['AUTO', 'DIRECT', ...names],
+        },
+        {
+          name: 'AUTO',
+          type: 'url-test',
+          url: 'http://www.gstatic.com/generate_204',
+          interval: 300,
+          tolerance: 50,
+          lazy: false,
+          'include-all': true,
+          'exclude-type': 'direct',
+        },
+      ],
+      rules: ['MATCH,PROXY'],
+    },
+    { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }
+  );
 }
 
 export function maskWarpLabAccount(account: WarpLabAccount): Record<string, unknown> {

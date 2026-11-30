@@ -68,10 +68,28 @@
 - 页面会保留最近一次验证结果；换 SNI 后再跑一次，可直接对比两次通过率。
 - 通过率仍然只代表「部署机视角」：从运行本项目的机器发起，不等于中国墙内可用。
 
-## 4.2 生成完整配置（v2.51.3）
+## 4.2 生成完整配置（v2.51.3 起，v2.51.7 模板化）
 
-「已生成的节点」右侧有「生成所有节点的 mihomo 配置」按钮：下载 `warp-lab.yaml`，内容为
-`mixed-port: 7890` + 全部 masque 节点 + `PROXY/AUTO` 组 + `MATCH,PROXY`，可直接导入 Clash / mihomo。
+「已生成的节点」右侧有「生成所有节点的 mihomo 配置」按钮：下载 `warp-lab.yaml`，可直接导入 Clash / mihomo / ClashMi。
+
+v2.51.7 起配置按 ClashMi 模板补全：
+
+- 全局：`ipv6: true`、`unified-delay: true`、`tcp-concurrent: true`；
+- `dns`：`fake-ip` + 国内 DNS（223.5.5.5 / 119.29.29.29）+ 境外 DoH fallback；
+- `tun`：`gVisor`、`auto-route`、`dns-hijack`、`mtu: 1280`；
+- `AUTO`：`url-test` + `include-all: true` + `exclude-type: direct`；
+- `PROXY`：`select`，显式列出 `AUTO` / `DIRECT` / 所有节点，可手动选节点；
+- 规则：`MATCH,PROXY`。
+
+> **ClashMi 注意**：如果 ClashMi 自己管理 TUN，导入配置后仍以 ClashMi 的 TUN 设置为准。请把 ClashMi 的 TUN MTU 从默认 `4064` 改成 `1280`，否则大包会被黑洞，表现为「延迟测试能过、YouTube 打不开」。
+
+## 4.3 握手与扫描超时（v2.51.7）
+
+- 生成节点的 `handshake-timeout`：5 秒 → **15 秒**；
+- 扫描单次超时：5 秒 → **15 秒**；
+- 扫描重试：3 次 → **2 次**。
+
+原因：中国到 Cloudflare 的 MASQUE 握手常被干扰拖慢，5 秒会把大量其实能通的节点直接判失败。代价是扫描变慢；页面会按「并发 3、单次 15 秒 × 2 次」重新估算最坏耗时。
 
 ## 5. 接口
 

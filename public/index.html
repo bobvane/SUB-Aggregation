@@ -6995,8 +6995,8 @@ function updateWarpScanEstimate() {
   const total = (h3 ? 4 : 0) * ports + (h2 ? 2 * sample : 0) * ports;
   const max = Number(warpLabState.defaults.maxCombos || 150);
   if (total === 0) { el.textContent = ''; return; }
-  const worst = Math.ceil((total / 3) * 16);
-  el.textContent = `预计组合：${total} 组（并发 3；全部超时的最坏情况约 ${worst} 秒）`
+  const worst = Math.ceil((total / 3) * 32);
+  el.textContent = `预计组合：${total} 组（并发 3；单次 15 秒 × 2 次，全部超时约 ${worst} 秒）`
     + (total > max ? ` —— 超过上限 ${max}，请减少端口或采样数` : '');
 }
 

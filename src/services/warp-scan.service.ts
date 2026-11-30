@@ -59,9 +59,10 @@ export const WARP_SCAN_DEFAULT_PORTS = [443];
 export const WARP_SCAN_DEFAULT_SAMPLE = 8;
 export const WARP_SCAN_MAX_COMBOS = 150;
 export const WARP_SCAN_CONCURRENCY = 3;
-export const WARP_SCAN_ATTEMPTS = 3;
-export const WARP_SCAN_TIMEOUT_MS = 5000;
-export const WARP_SCAN_TEST_URL = 'https://www.gstatic.com/generate_204';
+/** v2.51.7：单次 5 秒太短，中国到 Cloudflare 的 MASQUE 握手常被拖慢；改为 15 秒、2 次 */
+export const WARP_SCAN_ATTEMPTS = 2;
+export const WARP_SCAN_TIMEOUT_MS = 15000;
+export const WARP_SCAN_TEST_URL = 'http://www.gstatic.com/generate_204';
 export const WARP_SCAN_LAST_KEY = 'warp_lab:last_scan';
 const WARP_SCAN_JOB_TTL_MS = 30 * 60 * 1000;
 
@@ -408,7 +409,7 @@ function buildMasqueProxy(
     'public-key': account.peerPublicKey,
     'congestion-controller': 'bbr',
     'ip-stack': { mode: 'gvisor' },
-    'handshake-timeout': 5,
+    'handshake-timeout': 15,
     udp: true,
   };
   if (account.ipv4) proxy.ip = account.ipv4;

@@ -126,6 +126,7 @@ describe('MASQUE 节点生成', () => {
     expect(nodes[0].yaml).toContain('ip: "172.16.0.2"');
     expect(nodes[0].yaml).toContain('ipv6: "fd01::2"');
     expect(nodes[0].yaml).toContain('ip-stack:');
+    expect(nodes[0].yaml).toContain('handshake-timeout: 15');
     expect(nodes[0].yaml).toContain('udp: true');
   });
 
@@ -196,6 +197,13 @@ describe('生成所有节点的 mihomo 配置（v2.51.3）', () => {
     expect(yaml).toContain('mixed-port: 7890');
     expect(yaml).toContain('proxy-groups:');
     expect(yaml).toContain('rules:');
+    // v2.51.7：模板化配置包含 DNS / TUN / include-all
+    expect(yaml).toContain('dns:');
+    expect(yaml).toContain('enhanced-mode: fake-ip');
+    expect(yaml).toContain('tun:');
+    expect(yaml).toContain('mtu: 1280');
+    expect(yaml).toContain('include-all: true');
+    expect(yaml).toContain('ipv6: true');
   });
 });
 
