@@ -92,10 +92,14 @@ describe('WARP MASQUE 设备注册', () => {
   });
 });
 
-describe('SNI 默认值与推荐列表（v2.51.5）', () => {
-  it('默认改为 speed.cloudflare.com，旧官方值不再出现在推荐列表', () => {
-    expect(WARP_LAB_DEFAULT_SNI).toBe('speed.cloudflare.com');
-    expect(WARP_LAB_SNI_OPTIONS[0]?.value).toBe('speed.cloudflare.com');
+describe('SNI 默认值与推荐列表（v2.51.9）', () => {
+  it('默认改为 www.apple.com，前三项按用户实测顺序排列', () => {
+    expect(WARP_LAB_DEFAULT_SNI).toBe('www.apple.com');
+    expect(WARP_LAB_SNI_OPTIONS.slice(0, 3).map((o) => o.value)).toEqual([
+      'www.apple.com',
+      'www.bing.com',
+      'cdn.jsdelivr.net',
+    ]);
     expect(WARP_LAB_SNI_OPTIONS[0]?.recommended).toBe(true);
     expect(WARP_LAB_SNI_OPTIONS.map((o) => o.value)).not.toContain(
       'consumer-masque.cloudflareclient.com'

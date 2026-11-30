@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.51.9 — 2026-11-30
+
+家宽实验、链式实验的 mihomo 配置改为与 WARP/主输出同一套模板；WARP 默认 SNI 改为 `www.apple.com`。
+
+- 新增 `buildLabMihomoConfig`（`src/services/lab-mihomo.service.ts`），三个实验页统一复用 `MIHOMO_BASE_LAYER`（DNS/TUN/sniffer/geox/ntp）与主输出策略组/规则。
+- 家宽实验 `home-lab.yaml`：从精简 `PROXY/AUTO` 改为 `节点选择` / `手动切换` / `自动选择` / `国外媒体` / `YouTube` / `Google服务` / `漏网之鱼` / `GLOBAL`，并带 GEOSITE 规则。
+- 链式实验 `chain-lab.yaml`：同样使用主输出模板；`自动选择` / `手动切换` 只包含链式节点，WARP 入口只作为 `dialer-proxy`，不会混进出口组。
+- WARP 实验 SNI 默认改为 `www.apple.com`；下拉顺序：`www.apple.com` → `www.bing.com` → `cdn.jsdelivr.net` → 其他。
+- 三个实验页配置均用 `mihomo -t` 校验通过。
+
 ## v2.51.8 — 2026-11-30
 
 WARP 实验配置改用项目主输出配置同一套 mihomo 基础框架。

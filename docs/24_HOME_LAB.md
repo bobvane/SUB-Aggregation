@@ -59,8 +59,8 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
 ## 3.2 生成 mihomo 配置
 
 - 在中继列表勾选若干条（支持全选），点「生成选中中继的 mihomo 配置」；
-- 服务端把选中的 `.ovpn` 转成 `type: openvpn`，并生成一份完整配置：
-  `mixed-port: 7890` + `proxies` + `PROXY/AUTO` 组 + `MATCH,PROXY`；
+- 服务端把选中的 `.ovpn` 转成 `type: openvpn`，并复用主输出配置模板（v2.51.9）：
+  `MIHOMO_BASE_LAYER`（DNS/TUN/sniffer/geox/ntp）+ `节点选择` / `手动切换` / `自动选择` / `国外媒体` / `YouTube` / `Google服务` / `漏网之鱼` / `GLOBAL` + GEOSITE 规则；
 - 下载 `home-lab.yaml`，可直接导入 Clash / mihomo；
 - 只导出勾选项，不是全部；`.ovpn` 缺失时会先从源补一次。
 - 源 `.ovpn` 带 `<tls-auth>` / `<tls-crypt>` / `<tls-crypt-v2>` 时会原样带出；当前 VPN Gate `/api/iphone/` 快照（2026-11-30）97 个 profile **均不含** `tls-auth`。没有的不要硬加，否则握手会被丢弃。

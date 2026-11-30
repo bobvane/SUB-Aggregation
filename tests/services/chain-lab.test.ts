@@ -112,7 +112,7 @@ async function seed(storage: KVStorage) {
 const failFetch: FetchFn = async () => new Response('down', { status: 500 });
 
 describe('链式配置生成', () => {
-  it('一个 WARP 入口 + 多个家宽出口 → 每条链带 dialer-proxy，并按国家分组', async () => {
+  it('一个 WARP 入口 + 多个家宽出口 → 每条链带 dialer-proxy，并复用主输出模板', async () => {
     const storage = makeStorage();
     const { warpNode } = await seed(storage);
     const result = await buildChainLabConfig(storage, failFetch, warpNode.id, [
@@ -133,16 +133,20 @@ describe('链式配置生成', () => {
     expect(result.yaml).toContain('mtu: 1200');
     expect(result.yaml).toContain('name: Chain-JP-1.2.3.4-443');
     expect(result.yaml).toContain('name: Chain-US-5.6.7.8-443');
-    expect(result.yaml).toContain('name: JP');
-    expect(result.yaml).toContain('name: US');
-    expect(result.yaml).toContain('lazy: true');
-    expect(result.yaml).toContain('MATCH,PROXY');
+    expect(result.yaml).toContain('GEOSITE,youtube,YouTube');
+    expect(result.yaml).toContain('name: 漏网之鱼');
+    expect(result.yaml).toContain('name: GLOBAL');
+    expect(result.yaml).toContain('name: 自动选择');
     const parsed = parse(result.yaml) as {
       'proxy-groups': Array<{ name: string; proxies: string[] }>;
     };
-    const proxy = parsed['proxy-groups'].find((g) => g.name === 'PROXY');
-    expect(proxy?.proxies[0]).toContain('Chain-');
-    expect(proxy?.proxies.at(-1)).toBe('AUTO');
+    const auto = parsed['proxy-groups'].find((g) => g.name === '自动选择');
+    expect(auto?.proxies).toContain('Chain-JP-1.2.3.4-443');
+    expect(auto?.proxies).toContain('Chain-US-5.6.7.8-443');
+    // WARP 入口只作为 dialer-proxy，不能进 AUTO / 手动切换
+    expect(auto?.proxies).not.toContain(warpNode.name);
+    const manual = parsed['proxy-groups'].find((g) => g.name === '手动切换');
+    expect(manual?.proxies).not.toContain(warpNode.name);
   });
 
   it('只导出选中的出口；缺失 .ovpn 时计为 skipped', async () => {

@@ -60,12 +60,13 @@
 
 > **验证视角**：验证从「运行本项目的这台机器」发起。若项目部署在境外 VPS，只能证明端点「活着、能握手、能传数据」，**不能证明中国墙内可用**。页面与结果弹窗都会标注这一点。
 
-## 4.1 SNI 与通过率（v2.51.5）
+## 4.1 SNI 与通过率（v2.51.5 起，v2.51.9 调整默认）
 
-- 默认 SNI 从 `consumer-masque.cloudflareclient.com` 改为 `speed.cloudflare.com`。旧值的特征过于明显，已被针对性阻断；新值是 usque-app 默认、masque.pages.dev 推荐值。
+- 默认 SNI：`www.apple.com`（用户实测通过率更好）。
+- 下拉顺序：`www.apple.com` → `www.bing.com` → `cdn.jsdelivr.net` → 其他。
+- 旧官方值 `consumer-masque.cloudflareclient.com` 不再提供，升级时自动迁回推荐值。
 - SNI 只影响 TLS 握手时伪装的域名，**不决定 WARP 出口国家**。
 - 验证结果会显示：总通过率、H3 通过率、H2 通过率、最快延迟、本次使用的 SNI。
-- 页面会保留最近一次验证结果；换 SNI 后再跑一次，可直接对比两次通过率。
 - 通过率仍然只代表「部署机视角」：从运行本项目的机器发起，不等于中国墙内可用。
 
 ## 4.2 生成完整配置（v2.51.3 起，v2.51.8 复用主输出框架）

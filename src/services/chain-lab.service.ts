@@ -29,6 +29,7 @@ import {
   readHomeLabNodes,
   type HomeLabNode,
 } from '@/services/home-lab.service';
+import { buildLabMihomoConfig } from '@/services/lab-mihomo.service';
 import { readWarpLabNodes, type WarpLabNode } from '@/services/warp-lab.service';
 
 export const CHAIN_LAB_LAST_TEST_KEY = 'chain_lab:last_test';
@@ -140,58 +141,24 @@ export async function buildChainLabConfig(
 
   const proxies: Record<string, unknown>[] = [warpProxy];
   const chains: ChainLabChainMeta[] = [];
-  const countryNames = new Map<string, string[]>();
+  const counts = new Map<string, number>();
   for (const entry of batch.entries) {
     const proxy = entry.proxy;
     const name = String(proxy.name);
     proxies.push(proxy);
     chains.push({ name, homeId: entry.id, countryShort: entry.countryShort });
-    const list = countryNames.get(entry.countryShort) ?? [];
-    list.push(name);
-    countryNames.set(entry.countryShort, list);
+    counts.set(entry.countryShort, (counts.get(entry.countryShort) ?? 0) + 1);
   }
 
   const chainNames = chains.map((c) => c.name);
-  const countryGroups = [...countryNames.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([code, names]) => ({ name: code, type: 'select', proxies: names }));
-  const countries = [...countryNames.entries()]
-    .map(([code, names]) => ({ code, count: names.length }))
+  const countries = [...counts.entries()]
+    .map(([code, count]) => ({ code, count }))
     .sort((a, b) => a.code.localeCompare(b.code));
 
-  const config = {
-    'mixed-port': 7890,
-    'allow-lan': false,
-    mode: 'rule',
-    'log-level': 'info',
-    ipv6: false,
-    proxies,
-    'proxy-groups': [
-      {
-        name: 'PROXY',
-        type: 'select',
-        // 默认选中第一条链，避免默认落到 AUTO 后一次拉起多条 OpenVPN。
-        // AUTO 放在最后，需要时再手动选。
-        proxies: [...chainNames, ...countryGroups.map((g) => g.name), 'AUTO'],
-      },
-      {
-        name: 'AUTO',
-        type: 'url-test',
-        url: 'https://www.gstatic.com/generate_204',
-        interval: 300,
-        tolerance: 50,
-        // 20 条 OpenVPN 链如果都做健康检查，会同时拉起 20 条隧道；
-        // lazy 让 mihomo 只在真正选中时建立连接。
-        lazy: true,
-        proxies: chainNames,
-      },
-      ...countryGroups,
-    ],
-    rules: ['MATCH,PROXY'],
-  };
-
   return {
-    yaml: stringify(config, { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }),
+    // 与 WARP / 家宽实验共用主输出配置模板；只把链式节点放进可选出口组，
+    // WARP 入口只作为 dialer-proxy，不能进 AUTO 或手动切换。
+    yaml: buildLabMihomoConfig(proxies, { selectableNames: chainNames }),
     warp: toChainWarpMeta(warpNode),
     chains,
     countries,

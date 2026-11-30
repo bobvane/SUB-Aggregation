@@ -262,6 +262,10 @@ describe('拉取与调度', () => {
     expect(config.yaml).toContain('proxies:');
     expect(config.yaml).toContain('proxy-groups:');
     expect(config.yaml).toContain('rules:');
+    // v2.51.9：与主输出配置共用 DNS/TUN/GEOSITE 模板
+    expect(config.yaml).toContain('dns:');
+    expect(config.yaml).toContain('mtu: 1280');
+    expect(config.yaml).toContain('GEOSITE,youtube,YouTube');
   });
 
   it('生成配置包含 tls-auth / key-direction（有就带出来）', async () => {

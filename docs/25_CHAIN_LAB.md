@@ -46,8 +46,8 @@
 因此：
 
 - 20 条链只对应 **1 个 MASQUE 隧道**；
-- `AUTO` 组设置 `lazy: true`，健康检查不会同时拉起 20 条 OpenVPN；
-- 实际使用时只有当前选中的那条链会建立 OpenVPN 隧道。
+- 正常手动选一条链时，只建立当前链的 OpenVPN 隧道；
+- `自动选择` 组会对链式节点做延迟测试，可能短暂建立多条 OpenVPN；不想这样就用 `手动切换` 选具体链。
 
 ## 4. 页面内容
 
@@ -67,6 +67,10 @@
 
 ```yaml
 mixed-port: 7890
+# v2.51.9：与主输出配置共用 MIHOMO_BASE_LAYER
+dns: ...
+tun: ...
+sniffer: ...
 proxies:
   - name: WARP-H3-01
     type: masque
@@ -77,24 +81,29 @@ proxies:
     mtu: 1200          # 内层 OpenVPN 套在 MASQUE(1280) 里，留出余量
     dialer-proxy: WARP-H3-01
 proxy-groups:
-  - name: PROXY
-    type: select
-    # 默认选中第一条链；AUTO 放最后，避免默认落到 AUTO 后一次拉起多条 OpenVPN
-    proxies: [Chain-JP-..., Chain-US-..., JP, US, AUTO]
-  - name: AUTO
-    type: url-test
-    lazy: true
-    proxies: [Chain-JP-..., Chain-US-...]
-  - name: JP
-    type: select
-    proxies: [Chain-JP-...]
+  - 节点选择
+  - 手动切换（只列 Chain-*）
+  - 自动选择（只列 Chain-*）
+  - 国外媒体
+  - YouTube
+  - Google服务
+  - 漏网之鱼
+  - GLOBAL
 rules:
-  - MATCH,PROXY
+  - GEOSITE,youtube,YouTube
+  - GEOSITE,google,Google服务
+  - GEOSITE,netflix,国外媒体
+  - GEOSITE,disney,国外媒体
+  - GEOSITE,hbo,国外媒体
+  - GEOSITE,primevideo,国外媒体
+  - MATCH,漏网之鱼
 ```
 
-- 国家组按家宽节点的 `countryShort` 生成；
-- 只有 `alive` 的测试结果会显示为存活，但配置生成不依赖测试结果；
-- `AUTO` 只包含链式节点，不包含纯 WARP 入口。
+- 配置模板与 WARP/家宽实验一致；
+- `自动选择` / `手动切换` 只包含链式节点，**不包含 WARP 入口**；
+- WARP 入口只作为链式节点的 `dialer-proxy`；
+- 国家信息仍显示在页面表格里，但不再生成单独的国家策略组；
+- 只有 `alive` 的测试结果会显示为存活，但配置生成不依赖测试结果。
 
 ## 6. 链式测试
 

@@ -11,9 +11,9 @@
  */
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { parse, stringify } from 'yaml';
+import { parse } from 'yaml';
 import type { FetchFn } from '@/engine/http-client';
-import { MIHOMO_BASE_LAYER } from '@/generator/mihomo-base';
+import { buildLabMihomoConfig } from '@/services/lab-mihomo.service';
 
 export const WARP_LAB_ACCOUNT_KEY = 'warp_lab:account';
 export const WARP_LAB_NODES_KEY = 'warp_lab:nodes';
@@ -21,12 +21,11 @@ export const WARP_LAB_NODES_KEY = 'warp_lab:nodes';
 /**
  * MASQUE 握手默认 SNI。
  *
- * v2.51.5 起改为 speed.cloudflare.com：
+ * v2.51.9 起改为 www.apple.com（用户实测通过率更好）：
  *   - 旧官方值 consumer-masque.cloudflareclient.com 特征过于明显，已被针对性阻断；
- *   - usque-app 默认、masque.pages.dev 推荐都用 speed.cloudflare.com；
  *   - SNI 只影响握手伪装，不决定 WARP 出口国家。
  */
-export const WARP_LAB_DEFAULT_SNI = 'speed.cloudflare.com';
+export const WARP_LAB_DEFAULT_SNI = 'www.apple.com';
 
 /** 旧版本默认值：仅用于前端迁移，不再作为可选项。 */
 export const WARP_LAB_LEGACY_SNIS = ['consumer-masque.cloudflareclient.com'];
@@ -37,17 +36,20 @@ export interface WarpLabSniOption {
   recommended?: boolean;
 }
 
-/** 页面下拉可选 SNI：都是可直连、能通过 Cloudflare 边缘握手的域名。 */
+/**
+ * 页面下拉可选 SNI。
+ * 顺序按用户实测：www.apple.com 默认，www.bing.com 第二，cdn.jsdelivr.net 第三。
+ */
 export const WARP_LAB_SNI_OPTIONS: WarpLabSniOption[] = [
-  { value: 'speed.cloudflare.com', label: 'speed.cloudflare.com（推荐）', recommended: true },
-  { value: 'www.cloudflare.com', label: 'www.cloudflare.com' },
+  { value: 'www.apple.com', label: 'www.apple.com（推荐）', recommended: true },
+  { value: 'www.bing.com', label: 'www.bing.com' },
   { value: 'cdn.jsdelivr.net', label: 'cdn.jsdelivr.net' },
+  { value: 'speed.cloudflare.com', label: 'speed.cloudflare.com' },
+  { value: 'www.cloudflare.com', label: 'www.cloudflare.com' },
   { value: 'www.speedtest.net', label: 'www.speedtest.net' },
   { value: 'cloudflare.dev', label: 'cloudflare.dev' },
   { value: 'research.cloudflare.com', label: 'research.cloudflare.com' },
   { value: 'www.microsoft.com', label: 'www.microsoft.com' },
-  { value: 'www.apple.com', label: 'www.apple.com' },
-  { value: 'www.bing.com', label: 'www.bing.com' },
 ];
 
 /** 默认端点：MASQUE QUIC 的 .1/.2 与 H2 池里的常见地址 */
@@ -288,94 +290,7 @@ export function buildWarpLabMihomoConfig(nodes: WarpLabNode[]): string {
     }
   }
   if (proxies.length === 0) throw new Error('没有可用的 WARP 节点');
-  const names = proxies.map((p) => String(p.name));
-  const groupNodes = names.length > 0 ? names : ['DIRECT'];
-  return stringify(
-    {
-      'mixed-port': 7890,
-      'allow-lan': false,
-      mode: 'rule',
-      'log-level': 'info',
-      // v2.51.8：直接复用主输出配置的 BASE_LAYER（DNS/TUN/sniffer/geox/ntp）。
-      // 这层是项目输出页长期使用、已验证可运行的框架。
-      ...MIHOMO_BASE_LAYER,
-      proxies,
-      'proxy-groups': [
-        {
-          name: '节点选择',
-          type: 'select',
-          'default-selected': '自动选择',
-          proxies: ['自动选择', '手动切换', 'DIRECT'],
-        },
-        {
-          name: '手动切换',
-          type: 'select',
-          'default-selected': groupNodes[0],
-          proxies: groupNodes,
-        },
-        {
-          name: '自动选择',
-          type: 'url-test',
-          url: 'https://www.gstatic.com/generate_204',
-          interval: 300,
-          timeout: 15000,
-          tolerance: 50,
-          'expected-status': 204,
-          'max-failed-times': 3,
-          proxies: groupNodes,
-        },
-        {
-          name: '国外媒体',
-          type: 'select',
-          'default-selected': '自动选择',
-          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
-        },
-        {
-          name: 'YouTube',
-          type: 'select',
-          'default-selected': '自动选择',
-          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
-        },
-        {
-          name: 'Google服务',
-          type: 'select',
-          'default-selected': '自动选择',
-          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
-        },
-        {
-          name: '漏网之鱼',
-          type: 'select',
-          'default-selected': '自动选择',
-          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
-        },
-        {
-          name: 'GLOBAL',
-          type: 'select',
-          'default-selected': '自动选择',
-          proxies: [
-            '节点选择',
-            '手动切换',
-            '自动选择',
-            '国外媒体',
-            'YouTube',
-            'Google服务',
-            '漏网之鱼',
-            'DIRECT',
-          ],
-        },
-      ],
-      rules: [
-        'GEOSITE,youtube,YouTube',
-        'GEOSITE,google,Google服务',
-        'GEOSITE,netflix,国外媒体',
-        'GEOSITE,disney,国外媒体',
-        'GEOSITE,hbo,国外媒体',
-        'GEOSITE,primevideo,国外媒体',
-        'MATCH,漏网之鱼',
-      ],
-    },
-    { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }
-  );
+  return buildLabMihomoConfig(proxies);
 }
 
 export function maskWarpLabAccount(account: WarpLabAccount): Record<string, unknown> {

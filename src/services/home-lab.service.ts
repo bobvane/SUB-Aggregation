@@ -18,7 +18,7 @@
 import net from 'node:net';
 import type { FetchFn } from '@/engine/http-client';
 import type { KVStorage } from '@/storage/kv';
-import { buildStandaloneMihomoConfig } from '@/services/lab-mihomo.service';
+import { buildLabMihomoConfig } from '@/services/lab-mihomo.service';
 
 export const HOME_LAB_SETTINGS_KEY = 'home_lab:settings';
 export const HOME_LAB_NODES_KEY = 'home_lab:nodes';
@@ -579,7 +579,7 @@ export async function buildHomeLabMihomoConfig(
   const batch = await loadHomeLabOpenVpnProxies(kv, sourceFetch, ids);
   const proxies = batch.entries.map((e) => e.proxy);
   return {
-    yaml: buildStandaloneMihomoConfig(proxies),
+    yaml: buildLabMihomoConfig(proxies),
     total: batch.total,
     included: proxies.length,
     skipped: batch.skipped,
