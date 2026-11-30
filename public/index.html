@@ -2581,6 +2581,16 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
     </div>
 
+    <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--red) 35%, var(--line));">
+      <div class="st-sec-head">
+        <span class="st-sec-ico">⚠️</span>
+        <div>
+          <h3>中国国内直连提示</h3>
+          <p>VPN Gate 是 OpenVPN 中继，<b>中国大陆直连通常不通</b>。这里生成的是「中继本身」的配置，不是穿墙方案；要在国内使用，请先到「WARP 实验」生成入口，再到「链式实验」组合。</p>
+        </div>
+      </div>
+    </div>
+
     <div class="card st-section fade-up">
       <div class="st-sec-head">
         <span class="st-sec-ico">⚙️</span>
@@ -2609,7 +2619,8 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn btn-primary" id="homeLabFetchBtn" onclick="fetchHomeLab()">立即拉取</button>
-          <button type="button" class="btn btn-sm" id="homeLabTestAllBtn" onclick="testAllHomeLab()">测试当前列表</button>
+          <button type="button" class="btn btn-sm" id="homeLabTestAllBtn" onclick="testAllHomeLab()">测试 TCP 端口</button>
+          <button type="button" class="btn btn-sm" id="homeLabTunnelBtn" onclick="testHomeLabTunnels()">测试当前列表隧道</button>
           <button type="button" class="btn btn-sm" onclick="clearHomeLab()">清除</button>
           <span class="st-hint" id="homeLabFetchInfo"></span>
         </div>
@@ -2639,7 +2650,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div class="table-scroll" style="max-height:560px;overflow:auto">
         <table class="nd-table">
-          <thead><tr><th style="width:36px"><input type="checkbox" id="homeLabSelectAll" onclick="toggleHomeLabSelectAll(this)"></th><th>国家</th><th>IP</th><th>端口</th><th>连接方式</th><th>运营商</th><th>分类</th><th>置信度</th><th>自报延迟</th><th>端口可达</th><th>操作</th></tr></thead>
+          <thead><tr><th style="width:36px"><input type="checkbox" id="homeLabSelectAll" onclick="toggleHomeLabSelectAll(this)"></th><th>国家</th><th>IP</th><th>端口</th><th>连接方式</th><th>运营商</th><th>分类</th><th>置信度</th><th>自报延迟</th><th>TCP 端口</th><th>隧道</th><th>操作</th></tr></thead>
           <tbody id="homeLabBody"></tbody>
         </table>
       </div>
@@ -2839,6 +2850,16 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <div class="st-hint" id="chainLabAvailability">正在加载…</div>
     </div>
 
+    <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
+      <div class="st-sec-head">
+        <span class="st-sec-ico">⚠️</span>
+        <div>
+          <h3>测试视角</h3>
+          <p>测试从部署机发起。部署机在中国大陆时，VPN Gate OpenVPN 出口通常不通；请先分别测试入口、出口，再测试组合。</p>
+        </div>
+      </div>
+    </div>
+
     <div class="card st-section fade-up">
       <div class="st-sec-head">
         <span class="st-sec-ico">🛰️</span>
@@ -2847,6 +2868,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <div class="st-field">
         <label class="st-label" for="chainWarpSelect">WARP 入口</label>
         <select class="st-input" id="chainWarpSelect" onchange="onChainWarpChange()"></select>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn btn-sm" id="chainEntryTestBtn" onclick="startChainEntryTest()">测试入口</button>
+          <span class="st-hint" id="chainEntryStatus">入口未测试。</span>
+        </div>
         <p class="st-hint">入口只负责把链式流量送出去，最终出口国家由下面的家宽中继决定。</p>
       </div>
     </div>
@@ -2868,10 +2893,11 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         </select>
         <label class="warp-opt"><input type="checkbox" id="chainOnlyTcp" checked onchange="renderChainLab()"> 只显示 TCP 中继</label>
         <span class="st-hint" id="chainHomeFilterInfo"></span>
+        <button type="button" class="btn btn-sm" id="chainExitTestBtn" onclick="startChainExitTest()">测试选中出口</button>
       </div>
       <div class="table-scroll" style="max-height:420px;overflow:auto">
         <table class="nd-table">
-          <thead><tr><th style="width:36px"><input type="checkbox" id="chainHomeSelectAll" onclick="toggleChainHomeSelectAll(this)"></th><th>国家</th><th>IP</th><th>端口</th><th>协议</th><th>分类</th><th>评分</th><th>端口可达</th></tr></thead>
+          <thead><tr><th style="width:36px"><input type="checkbox" id="chainHomeSelectAll" onclick="toggleChainHomeSelectAll(this)"></th><th>国家</th><th>IP</th><th>端口</th><th>协议</th><th>分类</th><th>评分</th><th>TCP 端口</th><th>隧道</th><th>操作</th></tr></thead>
           <tbody id="chainHomeBody"></tbody>
         </table>
       </div>
@@ -2910,7 +2936,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <div class="st-stack" style="gap:8px;color:var(--muted);font-size:13px;line-height:1.6">
         <div>• 家宽实验和 WARP 实验的订阅/配置仍是各自的独立结果，不会自动变成链式。</div>
         <div>• 链式配置只读取两个实验页的已生成数据，不写节点列表、输出配置、测速或调度。</div>
-        <div>• 20 条链共用 1 个 WARP 入口时，实际只会建立 1 条 MASQUE 隧道；AUTO 组设为 lazy，避免健康检查同时拉起 20 条 OpenVPN。</div>
+        <div>• 20 条链共用 1 个 WARP 入口时，只会建立 1 条 MASQUE 隧道；「自动选择」会对链式节点做延迟测试，可能短暂建立多条 OpenVPN，不想这样就用「手动切换」选具体链。</div>
         <div>• 测试从部署机发起；不代表你本地宽带或墙内一定可用。</div>
         <div>• 生成的 YAML 含 WARP 私钥与 OpenVPN 证书/私钥，请勿公开分享。</div>
       </div>
@@ -6413,6 +6439,7 @@ const HOME_LAB_CLASS_COLORS = {
 let homeLabState = { settings: null, nodes: [], defaults: null };
 let homeLabFiltered = [];
 let homeLabSelected = new Set();
+let homeLabTunnelJobId = null;
 
 function fmtHomeLabTime(ts) {
   if (!ts) return '—';
@@ -6550,17 +6577,24 @@ function renderHomeLab() {
       const color = HOME_LAB_CLASS_COLORS[n.class] || 'var(--muted)';
       const tcp =
         n.proto === 'udp'
-          ? '<span style="color:var(--muted)" title="UDP 中继需要 OpenVPN 隧道测试">UDP（需隧道）</span>'
+          ? '<span style="color:var(--muted)" title="UDP 不做 TCP 端口探测">UDP</span>'
           : n.tcp && n.tcp.checkedAt
             ? n.tcp.reachable
               ? `<span style="color:var(--green)">可达 ${n.tcp.latencyMs != null ? n.tcp.latencyMs + 'ms' : ''}</span>`
               : '<span style="color:var(--red)">不可达</span>'
             : '<span style="color:var(--muted)">未测</span>';
+      const tunnel =
+        n.tunnel && n.tunnel.checkedAt
+          ? n.tunnel.reachable
+            ? `<span style="color:var(--green)">可达 ${n.tunnel.latencyMs != null ? n.tunnel.latencyMs + 'ms' : ''}</span>`
+            : `<span style="color:var(--red)" title="${escHtml(n.tunnel.error || '')}">失败</span>`
+          : '<span style="color:var(--muted)">未测</span>';
       const ping = n.pingMs != null ? `${n.pingMs} ms` : '—';
-      const testBtn =
+      const tcpBtn =
         n.proto === 'udp'
           ? ''
-          : `<button type="button" class="btn btn-sm" onclick="testHomeLabNode('${escHtml(n.id)}')">测试</button>`;
+          : `<button type="button" class="btn btn-sm" onclick="testHomeLabNode('${escHtml(n.id)}')">TCP</button>`;
+      const tunnelBtn = `<button type="button" class="btn btn-sm" onclick="testHomeLabTunnel('${escHtml(n.id)}')">隧道</button>`;
       return `<tr>
         <td><input type="checkbox" class="hl-check" data-id="${escHtml(n.id)}" ${homeLabSelected.has(n.id) ? 'checked' : ''} onchange="toggleHomeLabSelection('${escHtml(n.id)}', this.checked)"></td>
         <td>${escHtml(n.countryShort || '—')}</td>
@@ -6572,7 +6606,8 @@ function renderHomeLab() {
         <td>${n.confidence != null ? n.confidence + '%' : '—'}</td>
         <td>${ping}</td>
         <td>${tcp}</td>
-        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${testBtn}<button type="button" class="btn btn-sm" onclick="copyHomeLabOvpn('${escHtml(n.id)}')">配置</button></div></td>
+        <td>${tunnel}</td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap">${tcpBtn}${tunnelBtn}<button type="button" class="btn btn-sm" onclick="copyHomeLabOvpn('${escHtml(n.id)}')">配置</button></div></td>
       </tr>`;
     })
     .join('');
@@ -6641,6 +6676,126 @@ async function testHomeLabNode(id) {
   } catch (e) {
     toast('测试失败：' + ((e && e.message) || '未知错误'), 'error');
   }
+}
+
+async function testHomeLabTunnel(id) {
+  return testHomeLabTunnels([id]);
+}
+
+async function testHomeLabTunnels(ids) {
+  if (homeLabTunnelJobId) { toast('已有隧道测试在运行', 'error'); return; }
+  const targetIds = Array.isArray(ids) ? ids : [...homeLabSelected];
+  if (targetIds.length === 0) { toast('请先勾选至少一个中继', 'error'); return; }
+  if (targetIds.length > 20) { toast('一次最多测试 20 个中继', 'error'); return; }
+  const btn = document.getElementById('homeLabTunnelBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '隧道测试中…'; }
+  activeLabTaskCancel = cancelHomeLabTunnelTest;
+  showProgress('🧪 正在测试 OpenVPN 隧道…', 30 * 60 * 1000, {
+    indeterminate: true,
+    status: '正在启动 mihomo 核心…',
+  });
+  const bar = document.getElementById('progressBar');
+  if (bar) { bar.classList.remove('task-indeterminate'); bar.style.width = '0%'; }
+  const log = document.getElementById('taskLog');
+  if (log) { log.style.display = ''; log.innerHTML = ''; }
+  const wrap = document.getElementById('taskCancelWrap');
+  if (wrap) wrap.style.display = '';
+  const cap = document.getElementById('progressCap');
+  if (cap) cap.textContent = '--:--';
+  try {
+    const res = await api('/home-lab/test-tunnel', {
+      method: 'POST',
+      body: JSON.stringify({ ids: targetIds }),
+      timeout: 120000,
+    });
+    const jobId = res && res.data && res.data.jobId;
+    if (!jobId) throw new Error('服务端未返回任务 ID');
+    homeLabTunnelJobId = jobId;
+    pollHomeLabTunnelTest(jobId);
+  } catch (e) {
+    finishTaskWindow('failed', renderTaskFailure(e), '❌ 未完成', '隧道测试未完成');
+    hideWarpScanControls();
+    if (btn) { btn.disabled = false; btn.textContent = '测试当前列表隧道'; }
+  }
+}
+
+async function pollHomeLabTunnelTest(jobId) {
+  let errors = 0;
+  while (homeLabTunnelJobId === jobId) {
+    let job = null;
+    try {
+      const res = await api(`/home-lab/test-tunnel/${jobId}`, { timeout: 15000 });
+      job = (res && res.data) || null;
+      errors = 0;
+    } catch (e) {
+      errors++;
+      if (errors >= 5) {
+        finishTaskWindow('failed', renderTaskFailure(e), '❌ 未完成', '隧道测试未完成');
+        break;
+      }
+      await warpSleep(1200);
+      continue;
+    }
+    if (!job) break;
+    setWarpTaskProgress(job.processed, job.total);
+    updateProgress(`已测 ${job.processed}/${job.total} · 存活 ${job.alive} · 失败 ${job.failed} · 不确定 ${job.unknown}`);
+    const log = document.getElementById('taskLog');
+    if (log) {
+      const lines = (job.results || []).slice(-6).map((r) => {
+        const tag = r.status === 'alive' ? '✅' : r.status === 'failed' ? '❌' : '⚠️';
+        return `${r.countryShort || '--'} ${r.name} ${tag} ${r.status === 'alive' ? (r.latency ?? '-') + 'ms' : (r.error || '')}`;
+      });
+      log.innerHTML = lines.map((l) => `<div>${escHtml(l)}</div>`).join('');
+      log.scrollTop = log.scrollHeight;
+    }
+    if (job.state !== 'running') {
+      const ok = job.state === 'success';
+      const cancelled = job.state === 'cancelled';
+      finishTaskWindow(
+        ok ? 'success' : 'failed',
+        renderHomeLabTunnelResult(job),
+        ok ? '✅ 隧道测试完成' : cancelled ? '已取消' : '❌ 隧道测试未完成',
+        ok ? '✅ 隧道测试完成' : cancelled ? '已取消' : '❌ 隧道测试未完成'
+      );
+      hideWarpScanControls();
+      break;
+    }
+    await warpSleep(1000);
+  }
+  homeLabTunnelJobId = null;
+  const btn = document.getElementById('homeLabTunnelBtn');
+  if (btn) { btn.disabled = false; btn.textContent = '测试当前列表隧道'; }
+  await loadHomeLab();
+}
+
+async function cancelHomeLabTunnelTest() {
+  const id = homeLabTunnelJobId;
+  if (!id) return;
+  const btn = document.getElementById('taskCancelBtn');
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/home-lab/test-tunnel/${id}/cancel`, { method: 'POST', timeout: 10000 });
+    updateProgress('正在取消…');
+  } catch (e) {
+    toast('取消失败：' + ((e && e.message) || '未知错误'), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderHomeLabTunnelResult(job) {
+  const rows = [
+    taskRow('测试数量', taskNum(job.total)),
+    taskRow('存活', taskNum(job.alive)),
+    taskRow('失败', taskNum(job.failed)),
+    taskRow('不确定', taskNum(job.unknown)),
+  ];
+  const ok = job.state === 'success';
+  const cancelled = job.state === 'cancelled';
+  let html = `<div class="task-result-title ${ok ? 'ok' : 'err'}">${ok ? '✅ 隧道测试完成' : cancelled ? '已取消' : '❌ 隧道测试未完成'}</div>`;
+  html += `<div class="task-result-grid">${rows.join('')}</div>`;
+  html += `<div class="task-result-note">测试从部署机发起，只证明「部署机 → VPN Gate 出口」这条路径是否能建立 OpenVPN 隧道；不代表你本地宽带或墙内可用。</div>`;
+  return html;
 }
 
 async function copyHomeLabOvpn(id) {
@@ -6753,7 +6908,7 @@ async function testAllHomeLab() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '测试当前列表';
+      btn.textContent = '测试 TCP 端口';
     }
   }
 }
@@ -7386,6 +7541,8 @@ let chainLabState = {
   warpNodes: [],
   homeNodes: [],
   lastTest: null,
+  lastEntryTest: null,
+  lastExitTest: null,
   defaults: { maxChains: 60, maxTest: 20 },
 };
 let chainHomeFiltered = [];
@@ -7402,6 +7559,8 @@ async function loadChainLab() {
       warpNodes: Array.isArray(d.warpNodes) ? d.warpNodes : [],
       homeNodes: Array.isArray(d.homeNodes) ? d.homeNodes : [],
       lastTest: d.lastTest || null,
+      lastEntryTest: d.lastEntryTest || null,
+      lastExitTest: d.lastExitTest || null,
       defaults: d.defaults || { maxChains: 60, maxTest: 20 },
     };
     const ids = new Set(chainLabState.homeNodes.map((n) => n.id));
@@ -7453,6 +7612,7 @@ function renderChainLab() {
       ? `${warp.name} · ${String(warp.transport).toUpperCase()} · ${warp.server}:${warp.port} · SNI ${warp.sni}`
       : '从 WARP 实验已生成的节点里选一个。';
   }
+  renderChainEntryStatus();
 
   const countryEl = document.getElementById('chainHomeCountry');
   if (countryEl) {
@@ -7511,12 +7671,17 @@ function renderChainLab() {
         const cls = HOME_LAB_CLASS_LABELS[n.class] || n.class;
         const color = HOME_LAB_CLASS_COLORS[n.class] || 'var(--muted)';
         const tcp = n.proto === 'udp'
-          ? '<span style="color:var(--muted)">UDP（链式需实测）</span>'
+          ? '<span style="color:var(--muted)">UDP</span>'
           : n.tcp && n.tcp.checkedAt
             ? n.tcp.reachable
               ? `<span style="color:var(--green)">可达 ${n.tcp.latencyMs != null ? n.tcp.latencyMs + 'ms' : ''}</span>`
               : '<span style="color:var(--red)">不可达</span>'
             : '<span style="color:var(--muted)">未测</span>';
+        const tunnel = n.tunnel && n.tunnel.checkedAt
+          ? n.tunnel.reachable
+            ? `<span style="color:var(--green)">可达 ${n.tunnel.latencyMs != null ? n.tunnel.latencyMs + 'ms' : ''}</span>`
+            : `<span style="color:var(--red)" title="${escHtml(n.tunnel.error || '')}">失败</span>`
+          : '<span style="color:var(--muted)">未测</span>';
         return `<tr>
           <td><input type="checkbox" class="chain-home-check" data-id="${escHtml(n.id)}" ${chainHomeSelected.has(n.id) ? 'checked' : ''} onchange="toggleChainHomeSelection('${escHtml(n.id)}', this.checked)"></td>
           <td>${escHtml(n.countryShort || '—')}</td>
@@ -7526,6 +7691,8 @@ function renderChainLab() {
           <td><span style="color:${color};font-weight:600">${escHtml(cls)}</span></td>
           <td>${n.score != null ? n.score : '—'}</td>
           <td>${tcp}</td>
+          <td>${tunnel}</td>
+          <td><button type="button" class="btn btn-sm" onclick="startChainExitTest(['${escHtml(n.id)}'])">测试</button></td>
         </tr>`;
       }).join('');
     }
@@ -7543,7 +7710,11 @@ function renderChainLab() {
   const configBtn = document.getElementById('chainConfigBtn');
   if (configBtn) configBtn.disabled = !warp || count === 0 || count > maxChains;
   const testBtn = document.getElementById('chainTestBtn');
-  if (testBtn) testBtn.disabled = !warp || count === 0 || count > maxTest;
+  if (testBtn) testBtn.disabled = !warp || count === 0 || count > maxTest || !!chainTestJobId;
+  const entryBtn = document.getElementById('chainEntryTestBtn');
+  if (entryBtn) entryBtn.disabled = !warp || !!chainTestJobId;
+  const exitBtn = document.getElementById('chainExitTestBtn');
+  if (exitBtn) exitBtn.disabled = count === 0 || count > maxTest || !!chainTestJobId;
   const hint = document.getElementById('chainActionHint');
   if (hint) {
     hint.textContent = count > maxTest
@@ -7586,6 +7757,25 @@ function toggleChainHomeSelectAll(el) {
   chainLabPreview = null;
   chainShowLastTest = false;
   renderChainLab();
+}
+
+function renderChainEntryStatus() {
+  const el = document.getElementById('chainEntryStatus');
+  if (!el) return;
+  const warp = getChainWarp();
+  if (!warp) { el.textContent = '入口未测试。'; return; }
+  const job = chainLabState.lastEntryTest;
+  const result = job && Array.isArray(job.results)
+    ? job.results.find((r) => r.name === warp.name)
+    : null;
+  if (!result) { el.textContent = '入口未测试。'; return; }
+  if (result.status === 'alive') {
+    el.textContent = `入口存活 ${result.latency != null ? result.latency + ' ms' : ''}`;
+  } else if (result.status === 'failed') {
+    el.textContent = `入口失败：${result.error || '超时'}`;
+  } else {
+    el.textContent = `入口不确定：${result.error || '核心不可用'}`;
+  }
 }
 
 function chainTestStats(job) {
@@ -7685,9 +7875,12 @@ async function downloadChainLabConfig() {
   }
 }
 
-function showChainTestTask(total) {
+const CHAIN_TEST_LABELS = { warp: 'WARP 入口', home: '家宽出口', chain: '链式组合' };
+
+function showChainTestTask(total, kind) {
   activeLabTaskCancel = cancelChainLabTest;
-  showProgress('🧪 正在测试链式节点…', 30 * 60 * 1000, {
+  const label = CHAIN_TEST_LABELS[kind] || '实验节点';
+  showProgress(`🧪 正在测试${label}…`, 30 * 60 * 1000, {
     indeterminate: true,
     status: '正在启动 mihomo 核心…',
   });
@@ -7699,7 +7892,7 @@ function showChainTestTask(total) {
   if (wrap) wrap.style.display = '';
   const cap = document.getElementById('progressCap');
   if (cap) cap.textContent = '--:--';
-  updateProgress(`0 / ${total} · 正在建立 WARP + OpenVPN 链…`);
+  updateProgress(`0 / ${total} · 正在测试${label}…`);
 }
 
 function renderChainTaskLog(results) {
@@ -7717,38 +7910,77 @@ function renderChainTaskLog(results) {
 function updateChainTestTask(job) {
   setWarpTaskProgress(job.processed, job.total);
   const rate = job.total > 0 ? Math.round((job.alive / job.total) * 100) : 0;
-  updateProgress(`已测 ${job.processed}/${job.total} · 存活 ${job.alive}（${rate}%） · 失败 ${job.failed} · 不确定 ${job.unknown}`);
+  const label = CHAIN_TEST_LABELS[job.kind] || '实验节点';
+  updateProgress(`${label}：已测 ${job.processed}/${job.total} · 存活 ${job.alive}（${rate}%） · 失败 ${job.failed} · 不确定 ${job.unknown}`);
   renderChainTaskLog(job.results);
 }
 
+function applyChainExitResults(job) {
+  const byId = new Map((job.results || []).filter((r) => r.id).map((r) => [r.id, r]));
+  for (const node of chainLabState.homeNodes || []) {
+    const r = byId.get(node.id);
+    if (!r) continue;
+    node.tunnel = {
+      reachable: r.status === 'alive',
+      latencyMs: r.latency,
+      error: r.error,
+      checkedAt: Date.now(),
+    };
+  }
+}
+
+async function startChainEntryTest() {
+  const warp = getChainWarp();
+  if (!warp) { toast('请先选择 WARP 入口', 'error'); return; }
+  await startChainLayerTest('warp', { warpId: warp.id });
+}
+
+async function startChainExitTest(ids) {
+  const homeIds = Array.isArray(ids) && ids.length > 0 ? ids : getChainHomeIds();
+  if (homeIds.length === 0) { toast('请先勾选家宽出口', 'error'); return; }
+  const max = Number(chainLabState.defaults?.maxTest) || 20;
+  if (homeIds.length > max) { toast(`一次最多测试 ${max} 个出口`, 'error'); return; }
+  await startChainLayerTest('home', { homeIds });
+}
+
 async function startChainLabTest() {
-  if (chainTestJobId) { toast('已有链式测试在运行', 'error'); return; }
   const warp = getChainWarp();
   const homeIds = getChainHomeIds();
   if (!warp) { toast('请先选择 WARP 入口', 'error'); return; }
   if (homeIds.length === 0) { toast('请先勾选家宽出口', 'error'); return; }
   const max = Number(chainLabState.defaults?.maxTest) || 20;
   if (homeIds.length > max) { toast(`一次最多测试 ${max} 条链`, 'error'); return; }
-  const btn = document.getElementById('chainTestBtn');
+  await startChainLayerTest('chain', { warpId: warp.id, homeIds });
+}
+
+async function startChainLayerTest(kind, body) {
+  if (chainTestJobId) { toast('已有实验测试在运行', 'error'); return; }
+  const endpoint = kind === 'warp'
+    ? '/chain-lab/test-entry'
+    : kind === 'home'
+      ? '/chain-lab/test-exits'
+      : '/chain-lab/test';
+  const btnId = kind === 'warp' ? 'chainEntryTestBtn' : kind === 'home' ? 'chainExitTestBtn' : 'chainTestBtn';
+  const btn = document.getElementById(btnId);
   if (btn) btn.disabled = true;
   try {
-    const res = await api('/chain-lab/test', {
+    const res = await api(endpoint, {
       method: 'POST',
-      body: JSON.stringify({ warpId: warp.id, homeIds }),
+      body: JSON.stringify(body),
       timeout: 120000,
     });
     const jobId = res && res.data && res.data.jobId;
     if (!jobId) throw new Error('服务端未返回任务 ID');
     chainTestJobId = jobId;
-    showChainTestTask(homeIds.length);
-    pollChainLabTest(jobId);
+    showChainTestTask(Number(res.data.total) || 1, kind);
+    pollChainLabTest(jobId, kind);
   } catch (e) {
-    finishTaskWindow('failed', renderTaskFailure(e), '❌ 未完成', '链式测试未完成');
+    finishTaskWindow('failed', renderTaskFailure(e), '❌ 未完成', `${CHAIN_TEST_LABELS[kind] || '实验'}测试未完成`);
     if (btn) btn.disabled = false;
   }
 }
 
-async function pollChainLabTest(jobId) {
+async function pollChainLabTest(jobId, kind) {
   let errors = 0;
   while (chainTestJobId === jobId) {
     let job = null;
@@ -7759,7 +7991,7 @@ async function pollChainLabTest(jobId) {
     } catch (e) {
       errors++;
       if (errors >= 5) {
-        finishTaskWindow('failed', renderTaskFailure(e), '❌ 未完成', '链式测试未完成');
+        finishTaskWindow('failed', renderTaskFailure(e), '❌ 未完成', `${CHAIN_TEST_LABELS[kind] || '实验'}测试未完成`);
         break;
       }
       await warpSleep(1200);
@@ -7768,17 +8000,24 @@ async function pollChainLabTest(jobId) {
     if (!job) break;
     updateChainTestTask(job);
     if (job.state !== 'running') {
-      chainLabState.lastTest = job;
-      chainLabPreview = { chains: job.results.map((r) => ({ name: r.name, countryShort: r.countryShort })) };
-      chainShowLastTest = true;
+      if (kind === 'warp') {
+        chainLabState.lastEntryTest = job;
+      } else if (kind === 'home') {
+        chainLabState.lastExitTest = job;
+        applyChainExitResults(job);
+      } else {
+        chainLabState.lastTest = job;
+        chainLabPreview = { chains: job.results.map((r) => ({ name: r.name, countryShort: r.countryShort })) };
+        chainShowLastTest = true;
+      }
       renderChainLab();
       const ok = job.state === 'success';
       const cancelled = job.state === 'cancelled';
       finishTaskWindow(
         ok ? 'success' : 'failed',
-        renderChainTestModalResult(job),
+        renderChainTestModalResult(job, kind),
         ok ? '✅ 测试完成' : cancelled ? '已取消' : '❌ 未完成',
-        ok ? '✅ 链式测试完成' : cancelled ? '已取消' : '❌ 链式测试未完成'
+        ok ? `✅ ${CHAIN_TEST_LABELS[kind] || '实验'}测试完成` : cancelled ? '已取消' : `❌ ${CHAIN_TEST_LABELS[kind] || '实验'}测试未完成`
       );
       hideWarpScanControls();
       break;
@@ -7786,8 +8025,11 @@ async function pollChainLabTest(jobId) {
     await warpSleep(1000);
   }
   chainTestJobId = null;
-  const btn = document.getElementById('chainTestBtn');
-  if (btn) btn.disabled = false;
+  for (const id of ['chainTestBtn', 'chainEntryTestBtn', 'chainExitTestBtn']) {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = false;
+  }
+  renderChainLab();
 }
 
 async function cancelChainLabTest() {
@@ -7805,18 +8047,20 @@ async function cancelChainLabTest() {
   }
 }
 
-function renderChainTestModalResult(job) {
+function renderChainTestModalResult(job, kind) {
   const st = chainTestStats(job);
   const rows = [
+    taskRow('测试类型', escHtml(CHAIN_TEST_LABELS[kind] || '实验节点')),
     taskRow('通过率', escHtml(st.rate + '%')),
     taskRow('存活 / 总数', `${taskNum(st.alive)} / ${taskNum(st.total)}`),
     taskRow('失败', taskNum(st.failed)),
     taskRow('不确定', taskNum(st.unknown)),
-    taskRow('WARP 入口', taskNum(job.warpName)),
+    taskRow('入口/对象', taskNum(job.warpName)),
   ];
   const ok = job.state === 'success';
   const cancelled = job.state === 'cancelled';
-  let html = `<div class="task-result-title ${ok ? 'ok' : 'err'}">${ok ? '✅ 链式测试完成' : cancelled ? '已取消' : '❌ 链式测试未完成'}</div>`;
+  const label = CHAIN_TEST_LABELS[kind] || '实验';
+  let html = `<div class="task-result-title ${ok ? 'ok' : 'err'}">${ok ? `✅ ${label}测试完成` : cancelled ? '已取消' : `❌ ${label}测试未完成`}</div>`;
   html += `<div class="task-result-grid">${rows.join('')}</div>`;
   html += `<div class="task-result-note">通过率 = 存活 / 测试数；测试从部署机发起，只代表部署机视角。</div>`;
   if (job.error) html += `<div class="task-result-note">原因：${escHtml(job.error)}</div>`;

@@ -11,6 +11,7 @@ import {
   HOME_LAB_NODES_KEY,
   HOME_LAB_OVPN_PREFIX,
   HOME_LAB_SETTINGS_KEY,
+  applyHomeLabTunnelResults,
   buildHomeLabMihomoConfig,
   classifyHomeLabNode,
   clearHomeLab,
@@ -279,6 +280,23 @@ describe('拉取与调度', () => {
     const config = await buildHomeLabMihomoConfig(kv, fetchTls);
     expect(config.yaml).toContain('tls-auth:');
     expect(config.yaml).toMatch(/key-direction:\s*["']?1["']?/);
+  });
+
+  it('隧道测试结果按节点 id 回写 home_lab:nodes', async () => {
+    const kv = new MemoryKvAdapter();
+    await refreshHomeLab(kv, sourceFetch, intelFetch);
+    await applyHomeLabTunnelResults(kv, [
+      {
+        id: 'kr-203.0.113.7-443',
+        status: 'alive',
+        latency: 88,
+        error: null,
+      },
+    ]);
+    const nodes = await readHomeLabNodes(kv);
+    expect(nodes[0].tunnel?.reachable).toBe(true);
+    expect(nodes[0].tunnel?.latencyMs).toBe(88);
+    expect(nodes[0].tunnel?.checkedAt).toBeTypeOf('number');
   });
 
   it('buildHomeLabMihomoConfig 只导出选中的中继', async () => {

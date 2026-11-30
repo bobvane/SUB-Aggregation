@@ -1,5 +1,17 @@
 # 更新日志
 
+## v2.52.0 — 2026-11-30
+
+家宽/链式实验：明确国内直连限制，新增入口、出口、组合三层测试。
+
+- 家宽实验顶部新增「中国国内直连提示」：VPN Gate 是 OpenVPN 中继，国内直连通常不通；生成的是中继本身配置，不是穿墙方案。
+- 家宽列表把「端口可达」拆成 `TCP 端口` 与 `隧道` 两列；新增单条「隧道」测试与「测试当前列表隧道」。
+- 新增 OpenVPN 隧道测试：用 mihomo 实际建立 `type: openvpn` 隧道并请求测试 URL，结果回写 `home_lab:nodes[*].tunnel`。
+- 链式实验新增「测试入口」「测试选中出口」「测试选中链式节点」三层按钮；分别显示 WARP 入口、家宽出口、最终组合状态。
+- 链式页出口表格新增 `隧道` 状态和单条测试按钮；出口测试结果同样回写家宽节点。
+- 新增接口：`/api/home-lab/test-tunnel*`、`/api/chain-lab/test-entry`、`/api/chain-lab/test-exits`；测试任务复用同一套 job，带 `kind: warp|home|chain`。
+- 测试结果持久化：`chain_lab:last_entry_test`、`chain_lab:last_exit_test`、`chain_lab:last_test`。
+
 ## v2.51.9 — 2026-11-30
 
 家宽实验、链式实验的 mihomo 配置改为与 WARP/主输出同一套模板；WARP 默认 SNI 改为 `www.apple.com`。

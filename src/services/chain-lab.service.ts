@@ -33,6 +33,8 @@ import { buildLabMihomoConfig } from '@/services/lab-mihomo.service';
 import { readWarpLabNodes, type WarpLabNode } from '@/services/warp-lab.service';
 
 export const CHAIN_LAB_LAST_TEST_KEY = 'chain_lab:last_test';
+export const CHAIN_LAB_LAST_ENTRY_KEY = 'chain_lab:last_entry_test';
+export const CHAIN_LAB_LAST_EXIT_KEY = 'chain_lab:last_exit_test';
 /** 单次最多生成多少条链（防止 300 个家宽中继 × 1 个入口撑爆配置） */
 export const CHAIN_LAB_MAX_CHAINS = 60;
 /** 单次最多测试多少条链（OpenVPN 握手慢，避免一次跑太久） */
@@ -74,6 +76,8 @@ export interface ChainLabStatus {
   warpNodes: ChainLabWarpMeta[];
   homeNodes: HomeLabNode[];
   lastTest: ChainTestJobPublic | null;
+  lastEntryTest: ChainTestJobPublic | null;
+  lastExitTest: ChainTestJobPublic | null;
   defaults: {
     maxChains: number;
     maxTest: number;
@@ -91,23 +95,61 @@ export function toChainWarpMeta(node: WarpLabNode): ChainLabWarpMeta {
   };
 }
 
+async function readTest(kv: KVStorage, key: string): Promise<ChainTestJobPublic | null> {
+  try {
+    const raw = await kv.get(key);
+    return raw ? (JSON.parse(raw) as ChainTestJobPublic) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readChainLabStatus(kv: KVStorage): Promise<ChainLabStatus> {
-  const [warpNodes, homeNodes] = await Promise.all([
+  const [warpNodes, homeNodes, lastTest, lastEntryTest, lastExitTest] = await Promise.all([
     readWarpLabNodes(kv),
     readHomeLabNodes(kv),
+    readTest(kv, CHAIN_LAB_LAST_TEST_KEY),
+    readTest(kv, CHAIN_LAB_LAST_ENTRY_KEY),
+    readTest(kv, CHAIN_LAB_LAST_EXIT_KEY),
   ]);
-  let lastTest: ChainTestJobPublic | null = null;
-  try {
-    const raw = await kv.get(CHAIN_LAB_LAST_TEST_KEY);
-    if (raw) lastTest = JSON.parse(raw) as ChainTestJobPublic;
-  } catch {
-    lastTest = null;
-  }
   return {
     warpNodes: warpNodes.map(toChainWarpMeta),
     homeNodes,
     lastTest,
+    lastEntryTest,
+    lastExitTest,
     defaults: { maxChains: CHAIN_LAB_MAX_CHAINS, maxTest: CHAIN_LAB_MAX_TEST },
+  };
+}
+
+/** 单测一个 WARP 入口：只有这一个 MASQUE 节点 */
+export function buildWarpEntryTestConfig(node: WarpLabNode): LabTestConfigInput {
+  return {
+    yaml: buildLabMihomoConfig([parseWarpProxy(node)]),
+    warpName: node.name,
+    chains: [{ name: node.name, countryShort: 'WARP', id: node.id }],
+  };
+}
+
+/** 单测选中的家宽出口：只有 OpenVPN 节点，不带 WARP 入口 */
+export async function buildHomeExitTestConfig(
+  kv: KVStorage,
+  sourceFetch: FetchFn,
+  homeIds: string[]
+): Promise<LabTestConfigInput & { total: number; skipped: number }> {
+  const batch = await loadHomeLabOpenVpnProxies(kv, sourceFetch, homeIds, {
+    namePrefix: 'Exit',
+  });
+  return {
+    yaml: buildLabMihomoConfig(batch.entries.map((e) => e.proxy)),
+    warpName: '家宽出口',
+    chains: batch.entries.map((e) => ({
+      name: String(e.proxy.name),
+      countryShort: e.countryShort,
+      id: e.id,
+    })),
+    total: batch.total,
+    skipped: batch.skipped,
   };
 }
 
@@ -183,14 +225,19 @@ function parseWarpProxy(node: WarpLabNode): Record<string, unknown> {
   }
 }
 
-// ============ 链式测试任务 ============
+// ============ 实验层测试任务（入口 / 出口 / 组合共用） ============
 
 export type ChainTestState = 'running' | 'success' | 'failed' | 'cancelled';
 export type ChainTestStatus = 'alive' | 'failed' | 'unknown';
+/** 测的是哪一层：WARP 入口 / 家宽出口 / 最终组合 */
+export type LabTestKind = 'warp' | 'home' | 'chain';
 
 export interface ChainTestResult {
   name: string;
   countryShort: string;
+  /** 家宽节点 id；用于把出口测试结果回写 home_lab:nodes */
+  id?: string;
+  kind?: LabTestKind;
   status: ChainTestStatus;
   latency: number | null;
   error: string | null;
@@ -199,6 +246,7 @@ export interface ChainTestResult {
 
 export interface ChainTestJobPublic {
   id: string;
+  kind: LabTestKind;
   state: ChainTestState;
   total: number;
   processed: number;
@@ -212,25 +260,46 @@ export interface ChainTestJobPublic {
   results: ChainTestResult[];
 }
 
+interface LabTestChain {
+  name: string;
+  countryShort: string;
+  id?: string;
+}
+
 interface ChainTestJob extends ChainTestJobPublic {
   configYaml: string;
-  chains: Array<{ name: string; countryShort: string }>;
+  chains: LabTestChain[];
+  timeoutMs: number;
   cancelRequested: boolean;
 }
 
 export interface ChainTestRunnerContext {
+  kind: LabTestKind;
+  timeoutMs: number;
   shouldStop: () => boolean;
   onResult: (result: ChainTestResult) => void;
 }
 
 export type ChainTestRunner = (
   configYaml: string,
-  chains: Array<{ name: string; countryShort: string }>,
+  chains: LabTestChain[],
   ctx: ChainTestRunnerContext
 ) => Promise<{ coreOk: boolean; error: string | null }>;
 
 export interface ChainTestHooks {
   onFinish?: (job: ChainTestJobPublic) => void | Promise<void>;
+}
+
+export interface LabTestConfigInput {
+  yaml: string;
+  warpName?: string;
+  warp?: { name: string };
+  chains: Array<{ name: string; countryShort: string; id?: string; homeId?: string }>;
+}
+
+export interface LabTestOptions {
+  kind?: LabTestKind;
+  timeoutMs?: number;
 }
 
 const jobs = new Map<string, ChainTestJob>();
@@ -241,6 +310,7 @@ let testRunner: ChainTestRunner | null = null;
 function publicJob(job: ChainTestJob): ChainTestJobPublic {
   return {
     id: job.id,
+    kind: job.kind,
     state: job.state,
     total: job.total,
     processed: job.processed,
@@ -256,24 +326,35 @@ function publicJob(job: ChainTestJob): ChainTestJobPublic {
 }
 
 /**
- * 启动链式测试任务。配置由调用方先构建好，避免在任务里再拉一次 .ovpn。
+ * 启动实验层测试任务（WARP 入口 / 家宽出口 / 链式组合共用）。
+ * 配置由调用方先构建好，避免在任务里再拉一次 .ovpn。
  */
 export function startChainTest(
-  config: ChainLabConfigResult,
-  hooks: ChainTestHooks = {}
+  config: LabTestConfigInput,
+  hooks: ChainTestHooks = {},
+  options: LabTestOptions = {}
 ): ChainTestJobPublic {
   const current = activeJobId ? jobs.get(activeJobId) : undefined;
   if (current && current.state === 'running') {
-    throw new Error('已有链式测试任务在运行，请等待完成或取消');
+    throw new Error('已有实验测试任务在运行，请等待完成或取消');
   }
-  if (config.chains.length === 0) throw new Error('没有可测试的链式节点');
+  if (config.chains.length === 0) throw new Error('没有可测试的节点');
   if (config.chains.length > CHAIN_LAB_MAX_TEST) {
-    throw new Error(`一次最多测试 ${CHAIN_LAB_MAX_TEST} 条链，请减少选中的中继`);
+    throw new Error(`一次最多测试 ${CHAIN_LAB_MAX_TEST} 个节点，请减少选中数量`);
   }
+  const kind = options.kind ?? 'chain';
+  const timeoutMs = options.timeoutMs ?? CHAIN_TEST_TIMEOUT_MS;
+  const warpName = config.warpName ?? config.warp?.name ?? '实验节点';
+  const chains: LabTestChain[] = config.chains.map((c) => ({
+    name: c.name,
+    countryShort: c.countryShort,
+    id: c.id ?? c.homeId,
+  }));
   const job: ChainTestJob = {
     id: randomId(),
+    kind,
     state: 'running',
-    total: config.chains.length,
+    total: chains.length,
     processed: 0,
     alive: 0,
     failed: 0,
@@ -281,10 +362,11 @@ export function startChainTest(
     startedAt: Date.now(),
     finishedAt: null,
     error: null,
-    warpName: config.warp.name,
+    warpName,
     results: [],
     configYaml: config.yaml,
-    chains: config.chains.map((c) => ({ name: c.name, countryShort: c.countryShort })),
+    chains,
+    timeoutMs,
     cancelRequested: false,
   };
   jobs.set(job.id, job);
@@ -310,6 +392,8 @@ async function runJob(job: ChainTestJob, hooks: ChainTestHooks): Promise<void> {
   const runner = testRunner ?? runWithCore;
   try {
     const out = await runner(job.configYaml, job.chains, {
+      kind: job.kind,
+      timeoutMs: job.timeoutMs,
       shouldStop: () => job.cancelRequested,
       onResult: (result) => {
         job.results.push(result);
@@ -344,7 +428,7 @@ function randomId(): string {
 
 // ===== 真实执行：一个 mihomo 核心 + 链式代理 =====
 
-export const CHAIN_TEST_TIMEOUT_MS = 30000;
+export const CHAIN_TEST_TIMEOUT_MS = 35000;
 export const CHAIN_TEST_CONCURRENCY = 2;
 export const CHAIN_TEST_ATTEMPTS = 1;
 export const CHAIN_TEST_URL = 'https://www.gstatic.com/generate_204';
@@ -435,7 +519,7 @@ function stopActiveCore(): void {
 
 async function runWithCore(
   configYaml: string,
-  chains: Array<{ name: string; countryShort: string }>,
+  chains: LabTestChain[],
   ctx: ChainTestRunnerContext
 ): Promise<{ coreOk: boolean; error: string | null }> {
   const corePath = resolveCorePath();
@@ -445,6 +529,8 @@ async function runWithCore(
       ctx.onResult({
         name: c.name,
         countryShort: c.countryShort,
+        id: c.id,
+        kind: ctx.kind,
         status: 'unknown',
         latency: null,
         error,
@@ -499,6 +585,8 @@ async function runWithCore(
         ctx.onResult({
           name: c.name,
           countryShort: c.countryShort,
+          id: c.id,
+          kind: ctx.kind,
           status: 'unknown',
           latency: null,
           error,
@@ -520,7 +608,7 @@ async function runWithCore(
         for (let attempt = 0; attempt < CHAIN_TEST_ATTEMPTS; attempt++) {
           if (ctx.shouldStop()) return;
           attempts++;
-          const r = await testOne(controllerPort, secret, chain.name, CHAIN_TEST_TIMEOUT_MS);
+          const r = await testOne(controllerPort, secret, chain.name, ctx.timeoutMs);
           if (r.latency !== null) {
             latency = r.latency;
             error = null;
@@ -532,6 +620,8 @@ async function runWithCore(
         ctx.onResult({
           name: chain.name,
           countryShort: chain.countryShort,
+          id: chain.id,
+          kind: ctx.kind,
           status: latency !== null ? 'alive' : 'failed',
           latency,
           error,
@@ -550,6 +640,8 @@ async function runWithCore(
       ctx.onResult({
         name: c.name,
         countryShort: c.countryShort,
+        id: c.id,
+        kind: ctx.kind,
         status: 'unknown',
         latency: null,
         error,

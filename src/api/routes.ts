@@ -53,8 +53,12 @@ import {
 } from '@/services/core-probe.service';
 import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/core-upgrade.service';
 import {
+  CHAIN_LAB_LAST_ENTRY_KEY,
+  CHAIN_LAB_LAST_EXIT_KEY,
   CHAIN_LAB_LAST_TEST_KEY,
   buildChainLabConfig,
+  buildHomeExitTestConfig,
+  buildWarpEntryTestConfig,
   cancelChainTestJob,
   getChainTestJob,
   readChainLabStatus,
@@ -81,6 +85,7 @@ import {
   HOME_LAB_DEFAULT_INTERVAL_HOURS,
   HOME_LAB_DEFAULT_SOURCE_URL,
   HOME_LAB_MAX_NODES,
+  applyHomeLabTunnelResults,
   buildHomeLabMihomoConfig,
   clearHomeLab,
   fetchHomeLabOvpn,
@@ -1282,6 +1287,69 @@ export function createApp(deps: AppDeps): Hono {
     return c.json({ success: true, data: result });
   });
 
+  // OpenVPN 隧道测试（与 TCP 端口探测分开；部署机在国内时可能全部失败）
+  app.post('/api/home-lab/test-tunnel', requireAuth(auth), async (c) => {
+    const body = await readBody<{ ids?: unknown }>(c);
+    const ids = Array.isArray(body.ids)
+      ? body.ids.filter((x): x is string => typeof x === 'string').slice(0, 20)
+      : [];
+    if (ids.length === 0) {
+      return c.json(
+        { success: false, error: { code: 'HOME_LAB_BAD_IDS', message: '请选择至少一个中继' } },
+        400
+      );
+    }
+    try {
+      const config = await buildHomeExitTestConfig(
+        storage,
+        http.asFetch('subscription'),
+        ids
+      );
+      const job = startChainTest(
+        config,
+        {
+          onFinish: async (finished) => {
+            try {
+              await applyHomeLabTunnelResults(storage, finished.results);
+              await storage.put(CHAIN_LAB_LAST_EXIT_KEY, JSON.stringify(finished));
+            } catch {
+              // 回写失败不影响任务结果
+            }
+          },
+        },
+        { kind: 'home', timeoutMs: 30000 }
+      );
+      return c.json({ success: true, data: { jobId: job.id, total: job.total } });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'HOME_LAB_TUNNEL_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
+  app.get('/api/home-lab/test-tunnel/:jobId', requireAuth(auth), async (c) => {
+    const job = getChainTestJob(c.req.param('jobId') ?? '');
+    if (!job) {
+      return c.json(
+        { success: false, error: { code: 'HOME_LAB_TUNNEL_NOT_FOUND', message: '任务不存在或已过期' } },
+        404
+      );
+    }
+    return c.json({ success: true, data: job });
+  });
+
+  app.post('/api/home-lab/test-tunnel/:jobId/cancel', requireAuth(auth), async (c) => {
+    const ok = cancelChainTestJob(c.req.param('jobId') ?? '');
+    if (!ok) {
+      return c.json(
+        { success: false, error: { code: 'HOME_LAB_TUNNEL_NOT_RUNNING', message: '任务不存在或已结束' } },
+        404
+      );
+    }
+    return c.json({ success: true, data: { cancelled: true } });
+  });
+
   app.post('/api/home-lab/clear', requireAuth(auth), async (c) => {
     await clearHomeLab(storage);
     return c.json({ success: true, data: { cleared: true } });
@@ -1514,7 +1582,79 @@ export function createApp(deps: AppDeps): Hono {
     }
   });
 
-  app.post('/api/chain-lab/test', requireAuth(auth), sensitiveOpRateLimit, async (c) => {
+  // 单独测试 WARP 入口
+  app.post('/api/chain-lab/test-entry', requireAuth(auth), async (c) => {
+    const body = await readBody<{ warpId?: unknown }>(c);
+    const warpId = typeof body.warpId === 'string' ? body.warpId : '';
+    try {
+      const warpNodes = await readWarpLabNodes(storage);
+      const node = warpNodes.find((n) => n.id === warpId);
+      if (!node) throw new Error('WARP 入口不存在，请先在 WARP 实验生成节点');
+      const config = buildWarpEntryTestConfig(node);
+      const job = startChainTest(
+        config,
+        {
+          onFinish: async (finished) => {
+            try {
+              await storage.put(CHAIN_LAB_LAST_ENTRY_KEY, JSON.stringify(finished));
+            } catch {
+              // 持久化失败不影响任务结果
+            }
+          },
+        },
+        { kind: 'warp', timeoutMs: 15000 }
+      );
+      return c.json({ success: true, data: { jobId: job.id, total: job.total } });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_ENTRY_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
+  // 单独测试选中的家宽出口
+  app.post('/api/chain-lab/test-exits', requireAuth(auth), async (c) => {
+    const body = await readBody<{ homeIds?: unknown }>(c);
+    const homeIds = Array.isArray(body.homeIds)
+      ? body.homeIds.filter((x): x is string => typeof x === 'string').slice(0, 20)
+      : [];
+    if (homeIds.length === 0) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_BAD_EXITS', message: '请选择至少一个家宽出口' } },
+        400
+      );
+    }
+    try {
+      const config = await buildHomeExitTestConfig(
+        storage,
+        http.asFetch('subscription'),
+        homeIds
+      );
+      const job = startChainTest(
+        config,
+        {
+          onFinish: async (finished) => {
+            try {
+              await applyHomeLabTunnelResults(storage, finished.results);
+              await storage.put(CHAIN_LAB_LAST_EXIT_KEY, JSON.stringify(finished));
+            } catch {
+              // 回写失败不影响任务结果
+            }
+          },
+        },
+        { kind: 'home', timeoutMs: 30000 }
+      );
+      return c.json({ success: true, data: { jobId: job.id, total: job.total } });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_EXITS_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
+  app.post('/api/chain-lab/test', requireAuth(auth), async (c) => {
     const body = await readBody<{ warpId?: unknown; homeIds?: unknown }>(c);
     const warpId = typeof body.warpId === 'string' ? body.warpId : '';
     const homeIds = Array.isArray(body.homeIds)
@@ -1568,11 +1708,11 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.post('/api/chain-lab/clear', requireAuth(auth), async (c) => {
-    try {
-      await storage.delete(CHAIN_LAB_LAST_TEST_KEY);
-    } catch {
-      // 忽略：键不存在
-    }
+    await Promise.all(
+      [CHAIN_LAB_LAST_TEST_KEY, CHAIN_LAB_LAST_ENTRY_KEY, CHAIN_LAB_LAST_EXIT_KEY].map((key) =>
+        storage.delete(key).catch(() => undefined)
+      )
+    );
     return c.json({ success: true, data: { cleared: true } });
   });
 

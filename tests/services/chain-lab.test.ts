@@ -12,6 +12,8 @@ import type { KVStorage } from '@/storage/kv';
 import {
   CHAIN_LAB_LAST_TEST_KEY,
   buildChainLabConfig,
+  buildHomeExitTestConfig,
+  buildWarpEntryTestConfig,
   cancelChainTestJob,
   getChainTestJob,
   readChainLabStatus,
@@ -169,6 +171,34 @@ describe('链式配置生成', () => {
     expect(partial.yaml).not.toContain('Chain-US-5.6.7.8-443');
   });
 
+  it('入口测试配置只包含 WARP 节点', async () => {
+    const storage = makeStorage();
+    const { warpNode } = await seed(storage);
+    const config = buildWarpEntryTestConfig(warpNode);
+    expect(config.chains).toHaveLength(1);
+    expect(config.chains[0].id).toBe(warpNode.id);
+    expect(config.yaml).toContain('type: masque');
+    expect(config.yaml).not.toContain('type: openvpn');
+  });
+
+  it('出口测试配置只包含选中的家宽 OpenVPN 节点', async () => {
+    const storage = makeStorage();
+    await seed(storage);
+    const config = await buildHomeExitTestConfig(storage, failFetch, [
+      'jp-1.2.3.4-443',
+      'us-5.6.7.8-443',
+    ]);
+    expect(config.total).toBe(2);
+    expect(config.chains).toHaveLength(2);
+    expect(config.chains.map((c) => c.id).sort()).toEqual([
+      'jp-1.2.3.4-443',
+      'us-5.6.7.8-443',
+    ]);
+    expect(config.yaml).toContain('type: openvpn');
+    expect(config.yaml).not.toContain('type: masque');
+    expect(config.yaml).toContain('Exit-JP-1.2.3.4-443');
+  });
+
   it('WARP 入口不存在时给出可读错误', async () => {
     const storage = makeStorage();
     await seed(storage);
@@ -241,6 +271,45 @@ describe('链式测试任务', () => {
     expect(done?.failed).toBe(1);
     expect(done?.processed).toBe(2);
     expect(finished).toBe('success');
+  });
+
+  it('层测试的 kind / timeout 会传给 runner，并写回结果', async () => {
+    let seenKind: string | null = null;
+    let seenTimeout: number | null = null;
+    const runner: ChainTestRunner = async (_yaml, chains, ctx) => {
+      seenKind = ctx.kind;
+      seenTimeout = ctx.timeoutMs;
+      for (const c of chains) {
+        ctx.onResult({
+          name: c.name,
+          countryShort: c.countryShort,
+          id: c.id,
+          kind: ctx.kind,
+          status: 'alive',
+          latency: 12,
+          error: null,
+          attempts: 1,
+        });
+      }
+      return { coreOk: true, error: null };
+    };
+    setChainTestRunnerForTest(runner);
+    const job = startChainTest(
+      {
+        yaml: 'proxies: []\n',
+        warpName: 'WARP-H3-01',
+        chains: [{ name: 'WARP-H3-01', countryShort: 'WARP', id: 'w1' }],
+      },
+      {},
+      { kind: 'warp', timeoutMs: 15000 }
+    );
+    expect(job.kind).toBe('warp');
+    const done = await waitForChainTestJob(job.id);
+    expect(done?.kind).toBe('warp');
+    expect(seenKind).toBe('warp');
+    expect(seenTimeout).toBe(15000);
+    expect(done?.results[0]?.kind).toBe('warp');
+    expect(done?.results[0]?.id).toBe('w1');
   });
 
   it('取消后状态为 cancelled', async () => {

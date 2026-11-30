@@ -78,6 +78,14 @@ export interface HomeLabTcpState {
   checkedAt: number | null;
 }
 
+/** OpenVPN 隧道测试结果（与 TCP 端口探测分开） */
+export interface HomeLabTunnelState {
+  reachable: boolean | null;
+  latencyMs: number | null;
+  error: string | null;
+  checkedAt: number | null;
+}
+
 export interface HomeLabNode {
   id: string;
   ip: string;
@@ -97,6 +105,8 @@ export interface HomeLabNode {
   reasons: string[];
   intel: HomeLabIntel | null;
   tcp: HomeLabTcpState;
+  /** 可选：旧数据没有这个字段；链式/家宽隧道测试后写入 */
+  tunnel?: HomeLabTunnelState;
   lastSeenAt: number;
 }
 
@@ -988,6 +998,7 @@ export async function refreshHomeLab(
         reasons: c.reasons,
         intel: nodeIntel,
         tcp: { reachable: null, latencyMs: null, checkedAt: null },
+        tunnel: { reachable: null, latencyMs: null, error: null, checkedAt: null },
       };
     });
     // 住宅优先展示：同类内按 VPN Gate Score 降序
@@ -1116,6 +1127,36 @@ export async function testHomeLabNode(
   nodes[index] = node;
   await saveHomeLabNodes(kv, nodes);
   return node;
+}
+
+export interface HomeLabTunnelTestResultInput {
+  id?: string;
+  status: 'alive' | 'failed' | 'unknown';
+  latency: number | null;
+  error: string | null;
+}
+
+/** 把一次 OpenVPN 隧道测试结果写回 home_lab:nodes（按 id 匹配） */
+export async function applyHomeLabTunnelResults(
+  kv: KVStorage,
+  results: HomeLabTunnelTestResultInput[]
+): Promise<void> {
+  if (results.length === 0) return;
+  const nodes = await readHomeLabNodes(kv);
+  const byId = new Map(results.filter((r) => r.id).map((r) => [r.id as string, r]));
+  let changed = false;
+  for (const node of nodes) {
+    const r = byId.get(node.id);
+    if (!r) continue;
+    node.tunnel = {
+      reachable: r.status === 'alive',
+      latencyMs: r.latency,
+      error: r.error,
+      checkedAt: Date.now(),
+    };
+    changed = true;
+  }
+  if (changed) await saveHomeLabNodes(kv, nodes);
 }
 
 export async function testAllHomeLabNodes(

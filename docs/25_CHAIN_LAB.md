@@ -58,9 +58,11 @@
    - 表格显示国家、IP、端口、协议、分类、评分、端口可达；
    - 支持全选当前筛选结果。
 4. **生成 / 测试**：
+   - 「测试入口」：单独测当前 WARP 入口；
+   - 出口表格「测试」/「测试选中出口」：单独测 OpenVPN 出口；
+   - 「测试选中链式节点」：从部署机发起端到端组合测试；
    - 「生成链式配置」：下载 `chain-lab.yaml`；
-   - 「测试选中链式节点」：从部署机发起端到端测试；
-   - 显示上次测试通过率与时间。
+   - 显示三层测试状态与上次通过率。
 5. **链式节点**：列出本次生成的链，测试后显示存活 / 失败 / 延迟 / 错误。
 
 ## 5. 生成配置结构
@@ -105,24 +107,33 @@ rules:
 - 国家信息仍显示在页面表格里，但不再生成单独的国家策略组；
 - 只有 `alive` 的测试结果会显示为存活，但配置生成不依赖测试结果。
 
-## 6. 链式测试
+## 6. 三层测试（v2.52.0）
 
-- 测试在运行本项目的机器上启动一个临时 mihomo 核心；
-- 用 `/proxies/<name>/delay` 对每条链发起真实 HTTP 请求；
-- 单条超时 30 秒，并发 2，单次最多测试 20 条；
+链式页拆成三层，分别可测：
+
+1. **测试入口**：只启动选中的 WARP MASQUE 节点，15 秒超时；
+2. **测试选中出口**：只启动选中的家宽 OpenVPN 节点，30 秒超时；
+3. **测试选中链式节点**：WARP → OpenVPN 端到端，35 秒超时。
+
+- 测试在部署机上启动临时 mihomo 核心；
+- 用 `/proxies/<name>/delay` 发起真实 HTTP 请求；
+- 并发 2，单次最多 20 个；
 - 结果分 `alive` / `failed` / `unknown`；
-- 测试结束写入 `chain_lab:last_test`，刷新后回显。
+- 出口测试结果会回写 `home_lab:nodes[*].tunnel`；
+- 结果分别写入 `chain_lab:last_entry_test`、`chain_lab:last_exit_test`、`chain_lab:last_test`。
 
-> **视角**：测试只证明「部署机 → WARP → VPN Gate → 目标网站」这条路径在部署机上能通，不代表你本地宽带或墙内一定可用。
+> **视角**：测试只证明「部署机 → WARP → VPN Gate → 目标网站」这条路径在部署机上能通，不代表你本地宽带或墙内一定可用。部署机在中国大陆时，出口测试通常全部失败，这是环境限制。
 
 ## 7. 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/chain-lab/status` | WARP 入口元信息 + 家宽出口列表 + 上次测试 |
+| GET | `/api/chain-lab/status` | WARP 入口元信息 + 家宽出口列表 + 上次三层测试 |
 | POST | `/api/chain-lab/config` | 生成链式配置（`{ warpId, homeIds }`） |
-| POST | `/api/chain-lab/test` | 启动链式测试任务 |
-| GET | `/api/chain-lab/test/:jobId` | 轮询测试进度 |
+| POST | `/api/chain-lab/test-entry` | 测试 1 个 WARP 入口 |
+| POST | `/api/chain-lab/test-exits` | 测试选中的家宽出口 |
+| POST | `/api/chain-lab/test` | 测试链式组合 |
+| GET | `/api/chain-lab/test/:jobId` | 轮询测试进度（三层共用） |
 | POST | `/api/chain-lab/test/:jobId/cancel` | 取消测试 |
 | POST | `/api/chain-lab/clear` | 清除上次测试结果 |
 

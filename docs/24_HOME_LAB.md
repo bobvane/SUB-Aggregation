@@ -53,8 +53,9 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
 - 这些中继是 **VPN Gate 的 OpenVPN**，**不是 HTTP/SOCKS5 代理**；
 - **不需要用户名/密码**：认证信息在 `.ovpn` 配置的 `<ca> / <cert> / <key> / tls-auth` 里；
 - 表里的「连接方式」是 OpenVPN 的底层传输：`OpenVPN · TCP` / `OpenVPN · UDP`；
-- v1 **不运行 OpenVPN 隧道/测速**；但刷新时会为每条中继保存 `.ovpn`，
-  页面「配置」按钮可复制，用 OpenVPN 客户端或 mihomo `type: openvpn` 导入即可使用（无需用户名/密码）。
+- **中国大陆直连通常不通**：VPN Gate 是 OpenVPN 中继，国内网络到这些中继大概率被阻断。本页生成的是「中继本身」的配置，不是穿墙方案；要在国内使用，请先到「WARP 实验」生成入口，再到「链式实验」组合。
+- 刷新时会为每条中继保存 `.ovpn`，页面「配置」按钮可复制，用 OpenVPN 客户端或 mihomo `type: openvpn` 导入即可使用（无需用户名/密码）。
+- v2.52.0 起支持 **OpenVPN 隧道测试**（不只是 TCP 端口探测）；测试从部署机发起，国内部署时可能全部失败，这是环境限制。
 
 ## 3.2 生成 mihomo 配置
 
@@ -65,6 +66,22 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
 - 只导出勾选项，不是全部；`.ovpn` 缺失时会先从源补一次。
 - 源 `.ovpn` 带 `<tls-auth>` / `<tls-crypt>` / `<tls-crypt-v2>` 时会原样带出；当前 VPN Gate `/api/iphone/` 快照（2026-11-30）97 个 profile **均不含** `tls-auth`。没有的不要硬加，否则握手会被丢弃。
 - 建议 mihomo >= v1.19.31（修复 `tls-auth` HMAC 摘要问题）。
+
+## 3.3 TCP 端口 / 隧道测试（v2.52.0）
+
+列表现在区分两列：
+
+- `TCP 端口`：只证明端口开着，不代表 OpenVPN 能握手；
+- `隧道`：用 mihomo 实际建立 `type: openvpn` 隧道并请求测试 URL。
+
+操作：
+
+- 单条「TCP」：只测 TCP 端口；
+- 单条「隧道」：只测这一条 OpenVPN 隧道；
+- 顶部「测试 TCP 端口」：批量测端口；
+- 顶部「测试当前列表隧道」：批量测隧道，单次最多 20 条。
+
+隧道结果写入 `home_lab:nodes[*].tunnel`，刷新后仍保留。测试从部署机发起，只代表部署机视角。
 
 ## 4. 住宅评分
 
