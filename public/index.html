@@ -2630,6 +2630,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div>• 使用方式：点「配置」复制 .ovpn，用 OpenVPN 客户端或 mihomo <code>type: openvpn</code> 导入；无需用户名/密码，认证在证书里。</div>
         <div>• 如果「配置」提示未缓存，点一次「立即拉取」刷新列表即可（升级前的旧数据没有 .ovpn 缓存）。</div>
         <div>• 「配置」是单条原始 .ovpn（给 OpenVPN 客户端）；勾选若干中继后点「生成选中中继的 mihomo 配置」，会下载只包含选中项的完整配置（<code>type: openvpn</code>）。</div>
+        <div>• 源 .ovpn 带 <code>tls-auth</code> / <code>tls-crypt</code> 时会原样带出；当前 VPN Gate 快照多数没有，生成提示里会显示实际数量。</div>
         <div>• 当前只做 TCP 端口探测，不做 OpenVPN 隧道/测速；两者后续再加。</div>
         <div>• VPN Gate 中继质量参差、寿命短，建议间隔 12 小时以上。</div>
       </div>
@@ -6581,7 +6582,7 @@ async function downloadHomeLabConfig() {
     const d = (res && res.data) || {};
     if (!d.yaml) throw new Error('服务端未返回配置');
     downloadTextFile(d.yaml, 'home-lab.yaml');
-    toast(`已生成 ${d.included || 0} 个（已选 ${ids.length}，跳过 ${d.skipped || 0}），已下载 home-lab.yaml`);
+    toast(`已生成 ${d.included || 0} 个（已选 ${ids.length}，跳过 ${d.skipped || 0}；tls-auth ${d.tlsAuth || 0}，tls-crypt ${d.tlsCrypt || 0}），已下载 home-lab.yaml`);
   } catch (e) {
     toast('生成 mihomo 配置失败：' + ((e && e.message) || '未知错误'), 'error');
   } finally {

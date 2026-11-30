@@ -338,6 +338,8 @@ export interface OpenVpnProfile {
   cert?: string;
   key?: string;
   tlsAuth?: string;
+  tlsCrypt?: string;
+  tlsCryptV2?: string;
   keyDirection?: string;
   cipher?: string;
   dataCiphers?: string[];
@@ -372,6 +374,8 @@ export function parseOpenVpnProfile(profile: string): OpenVpnProfile | null {
   const cert = extractTag(profile, 'cert');
   const key = extractTag(profile, 'key');
   const tlsAuth = extractTag(profile, 'tls-auth');
+  const tlsCrypt = extractTag(profile, 'tls-crypt');
+  const tlsCryptV2 = extractTag(profile, 'tls-crypt-v2');
 
   return {
     server: remote[1],
@@ -381,6 +385,8 @@ export function parseOpenVpnProfile(profile: string): OpenVpnProfile | null {
     cert,
     key,
     tlsAuth,
+    tlsCrypt,
+    tlsCryptV2,
     keyDirection: keyDirection ?? (tlsAuth ? '1' : undefined),
     cipher,
     dataCiphers: dataCiphersRaw
@@ -409,6 +415,8 @@ function openVpnProxyObject(
   if (p.cert) proxy.cert = p.cert;
   if (p.key) proxy.key = p.key;
   if (p.tlsAuth) proxy['tls-auth'] = p.tlsAuth;
+  if (p.tlsCrypt) proxy['tls-crypt'] = p.tlsCrypt;
+  if (p.tlsCryptV2) proxy['tls-crypt-v2'] = p.tlsCryptV2;
   if (p.keyDirection) proxy['key-direction'] = p.keyDirection;
   if (p.cipher) proxy.cipher = p.cipher;
   if (p.dataCiphers?.length) proxy['data-ciphers'] = p.dataCiphers;
@@ -434,6 +442,9 @@ export interface HomeLabMihomoConfig {
   total: number;
   included: number;
   skipped: number;
+  /** 本批实际带 tls-auth / tls-crypt 的中继数量（用于确认源里到底有没有） */
+  tlsAuth: number;
+  tlsCrypt: number;
 }
 
 /**
@@ -491,6 +502,8 @@ export async function buildHomeLabMihomoConfig(
   const proxies: Record<string, unknown>[] = [];
   const used = new Set<string>();
   let skipped = 0;
+  let tlsAuthCount = 0;
+  let tlsCryptCount = 0;
   for (const n of nodes) {
     const profile = profiles.get(n.id);
     if (!profile) {
@@ -502,6 +515,8 @@ export async function buildHomeLabMihomoConfig(
       skipped++;
       continue;
     }
+    if (p.tlsAuth) tlsAuthCount++;
+    if (p.tlsCrypt || p.tlsCryptV2) tlsCryptCount++;
     const name = uniqueLabName(
       `OpenVPN-${n.countryShort || 'XX'}-${n.ip}-${n.port}`,
       used
@@ -514,6 +529,8 @@ export async function buildHomeLabMihomoConfig(
     total: nodes.length,
     included: proxies.length,
     skipped,
+    tlsAuth: tlsAuthCount,
+    tlsCrypt: tlsCryptCount,
   };
 }
 

@@ -63,6 +63,8 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
   `mixed-port: 7890` + `proxies` + `PROXY/AUTO` 组 + `MATCH,PROXY`；
 - 下载 `home-lab.yaml`，可直接导入 Clash / mihomo；
 - 只导出勾选项，不是全部；`.ovpn` 缺失时会先从源补一次。
+- 源 `.ovpn` 带 `<tls-auth>` / `<tls-crypt>` / `<tls-crypt-v2>` 时会原样带出；当前 VPN Gate `/api/iphone/` 快照（2026-11-30）97 个 profile **均不含** `tls-auth`。没有的不要硬加，否则握手会被丢弃。
+- 建议 mihomo >= v1.19.31（修复 `tls-auth` HMAC 摘要问题）。
 
 ## 4. 住宅评分
 

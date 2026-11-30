@@ -1,5 +1,14 @@
 # 更新日志
 
+## v2.51.4 — 2026-11-30
+
+家宽实验：确认 `tls-auth` / `tls-crypt` 的提取与生成，并给出数量提示。
+
+- 生成器在源 `.ovpn` 带 `<tls-auth>` 时输出 `tls-auth` + `key-direction`；带 `<tls-crypt>` / `<tls-crypt-v2>` 时也原样带出。
+- 生成结果统计 `tls-auth` / `tls-crypt` 数量，页面 toast 显示，便于确认源里到底有没有。
+- 实测当前 VPN Gate `/api/iphone/` 的 97 个 profile **均不含** `tls-auth`；不要给没有该块的源硬塞静态密钥，否则握手会被服务端丢弃。
+- 建议 mihomo >= v1.19.31（修复 `tls-auth` HMAC 摘要问题）。
+
 ## v2.51.3 — 2026-11-30
 
 实验页改为「勾选后生成完整 mihomo 配置」。

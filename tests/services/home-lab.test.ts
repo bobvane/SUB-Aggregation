@@ -17,6 +17,7 @@ import {
   extractOpenVpnRemote,
   fetchHomeLabOvpn,
   maybeFetchHomeLab,
+  parseOpenVpnProfile,
   parseVpnGateCsv,
   readHomeLabNodes,
   readHomeLabOvpn,
@@ -36,6 +37,25 @@ fake
 -----END CERTIFICATE-----
 </ca>
 `;
+
+const TLS_AUTH_BLOCK = `key-direction 1
+<tls-auth>
+-----BEGIN OpenVPN Static key V1-----
+0123456789abcdef
+-----END OpenVPN Static key V1-----
+</tls-auth>
+`;
+
+const OVPN_TLS = `${OVPN}\n${TLS_AUTH_BLOCK}`;
+
+const TLS_CRYPT_BLOCK = `<tls-crypt>
+-----BEGIN OpenVPN Static key V1-----
+fedcba9876543210
+-----END OpenVPN Static key V1-----
+</tls-crypt>
+`;
+
+const OVPN_CRYPT = `${OVPN}\n${TLS_CRYPT_BLOCK}`;
 
 const CSV =
   '*vpn_servers\n' +
@@ -63,6 +83,17 @@ describe('VPN Gate CSV', () => {
     const { nodes, skipped } = parseVpnGateCsv(bad);
     expect(nodes).toHaveLength(0);
     expect(skipped).toBe(1);
+  });
+
+  it('parseOpenVpnProfile 提取 tls-auth 与 key-direction', () => {
+    const p = parseOpenVpnProfile(OVPN_TLS);
+    expect(p?.tlsAuth).toContain('BEGIN OpenVPN Static key V1');
+    expect(p?.keyDirection).toBe('1');
+  });
+
+  it('parseOpenVpnProfile 提取 tls-crypt', () => {
+    const p = parseOpenVpnProfile(OVPN_CRYPT);
+    expect(p?.tlsCrypt).toContain('BEGIN OpenVPN Static key V1');
   });
 
   it('extractOpenVpnRemote 识别 tcp/udp', () => {
@@ -231,6 +262,19 @@ describe('拉取与调度', () => {
     expect(config.yaml).toContain('proxies:');
     expect(config.yaml).toContain('proxy-groups:');
     expect(config.yaml).toContain('rules:');
+  });
+
+  it('生成配置包含 tls-auth / key-direction（有就带出来）', async () => {
+    const kv = new MemoryKvAdapter();
+    const tlsCsv = CSV.replace(
+      Buffer.from(OVPN).toString('base64'),
+      Buffer.from(OVPN_TLS).toString('base64')
+    );
+    const fetchTls: FetchFn = async () => new Response(tlsCsv, { status: 200 });
+    await refreshHomeLab(kv, fetchTls, intelFetch);
+    const config = await buildHomeLabMihomoConfig(kv, fetchTls);
+    expect(config.yaml).toContain('tls-auth:');
+    expect(config.yaml).toMatch(/key-direction:\s*["']?1["']?/);
   });
 
   it('buildHomeLabMihomoConfig 只导出选中的中继', async () => {
