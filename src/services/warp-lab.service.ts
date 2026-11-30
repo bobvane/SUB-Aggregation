@@ -13,6 +13,7 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { parse, stringify } from 'yaml';
 import type { FetchFn } from '@/engine/http-client';
+import { MIHOMO_BASE_LAYER } from '@/generator/mihomo-base';
 
 export const WARP_LAB_ACCOUNT_KEY = 'warp_lab:account';
 export const WARP_LAB_NODES_KEY = 'warp_lab:nodes';
@@ -277,7 +278,10 @@ export function buildWarpLabMihomoConfig(nodes: WarpLabNode[]): string {
         parsed[0] &&
         typeof parsed[0] === 'object'
       ) {
-        proxies.push(parsed[0] as Record<string, unknown>);
+        const proxy = parsed[0] as Record<string, unknown>;
+        // 旧数据可能还是 5 秒；导出时统一抬到 15 秒，避免用户必须重新生成节点。
+        if (proxy.type === 'masque') proxy['handshake-timeout'] = 15;
+        proxies.push(proxy);
       }
     } catch {
       // 跳过无法解析的条目
@@ -285,61 +289,90 @@ export function buildWarpLabMihomoConfig(nodes: WarpLabNode[]): string {
   }
   if (proxies.length === 0) throw new Error('没有可用的 WARP 节点');
   const names = proxies.map((p) => String(p.name));
+  const groupNodes = names.length > 0 ? names : ['DIRECT'];
   return stringify(
     {
       'mixed-port': 7890,
       'allow-lan': false,
       mode: 'rule',
       'log-level': 'info',
-      // WARP MASQUE 设备自带 IPv6 隧道地址；模板按 v2.51.7 打开。
-      ipv6: true,
-      'unified-delay': true,
-      'tcp-concurrent': true,
-      'external-controller': '127.0.0.1:9090',
-      dns: {
-        enable: true,
-        ipv6: true,
-        'enhanced-mode': 'fake-ip',
-        'fake-ip-range': '198.18.0.1/16',
-        'use-hosts': true,
-        nameserver: ['223.5.5.5', '119.29.29.29'],
-        fallback: ['https://1.1.1.1/dns-query', 'https://8.8.8.8/dns-query'],
-        'fallback-filter': {
-          geoip: true,
-          'geoip-code': 'CN',
-          ipcidr: ['240.0.0.0/4'],
-        },
-        'default-nameserver': ['223.5.5.5', '114.114.114.114'],
-      },
-      // 客户端自己管理 TUN 时会覆盖这一段；保留是为了给 mihomo/ClashMi
-      // 一个正确的默认 MTU，避免 ClashMi 默认 4064 造成大包黑洞。
-      tun: {
-        enable: true,
-        stack: 'gvisor',
-        'auto-route': true,
-        'auto-detect-interface': true,
-        mtu: 1280,
-        'dns-hijack': ['0.0.0.0:53'],
-      },
+      // v2.51.8：直接复用主输出配置的 BASE_LAYER（DNS/TUN/sniffer/geox/ntp）。
+      // 这层是项目输出页长期使用、已验证可运行的框架。
+      ...MIHOMO_BASE_LAYER,
       proxies,
       'proxy-groups': [
         {
-          name: 'PROXY',
+          name: '节点选择',
           type: 'select',
-          proxies: ['AUTO', 'DIRECT', ...names],
+          'default-selected': '自动选择',
+          proxies: ['自动选择', '手动切换', 'DIRECT'],
         },
         {
-          name: 'AUTO',
+          name: '手动切换',
+          type: 'select',
+          'default-selected': groupNodes[0],
+          proxies: groupNodes,
+        },
+        {
+          name: '自动选择',
           type: 'url-test',
-          url: 'http://www.gstatic.com/generate_204',
+          url: 'https://www.gstatic.com/generate_204',
           interval: 300,
+          timeout: 15000,
           tolerance: 50,
-          lazy: false,
-          'include-all': true,
-          'exclude-type': 'direct',
+          'expected-status': 204,
+          'max-failed-times': 3,
+          proxies: groupNodes,
+        },
+        {
+          name: '国外媒体',
+          type: 'select',
+          'default-selected': '自动选择',
+          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
+        },
+        {
+          name: 'YouTube',
+          type: 'select',
+          'default-selected': '自动选择',
+          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
+        },
+        {
+          name: 'Google服务',
+          type: 'select',
+          'default-selected': '自动选择',
+          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
+        },
+        {
+          name: '漏网之鱼',
+          type: 'select',
+          'default-selected': '自动选择',
+          proxies: ['节点选择', '手动切换', '自动选择', 'DIRECT'],
+        },
+        {
+          name: 'GLOBAL',
+          type: 'select',
+          'default-selected': '自动选择',
+          proxies: [
+            '节点选择',
+            '手动切换',
+            '自动选择',
+            '国外媒体',
+            'YouTube',
+            'Google服务',
+            '漏网之鱼',
+            'DIRECT',
+          ],
         },
       ],
-      rules: ['MATCH,PROXY'],
+      rules: [
+        'GEOSITE,youtube,YouTube',
+        'GEOSITE,google,Google服务',
+        'GEOSITE,netflix,国外媒体',
+        'GEOSITE,disney,国外媒体',
+        'GEOSITE,hbo,国外媒体',
+        'GEOSITE,primevideo,国外媒体',
+        'MATCH,漏网之鱼',
+      ],
     },
     { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }
   );

@@ -11,7 +11,7 @@
 
 ## DNS 与 TUN
 
-Mihomo 基础配置在 `src/generator/mihomo.ts` 的 `BASE_LAYER`。其中包含 fake-IP、DNS 劫持、nameserver-policy、fallback、sniffer 和严格路由等配置。
+Mihomo 基础配置在 `src/generator/mihomo-base.ts` 的 `MIHOMO_BASE_LAYER`（v2.51.8 从 `mihomo.ts` 抽出，主输出与 WARP 实验共用）。其中包含 fake-IP、DNS 劫持、nameserver-policy、fallback、sniffer 和严格路由等配置。
 
 DNS 防泄漏设计依赖客户端启用 **TUN 模式**；仅启用系统代理时，系统 DNS 可能绕过内核。需要排查 DNS 行为时，应在实际客户端、实际 TUN 设置下验证，不要把生成 YAML 的静态检查当成端到端证明。
 

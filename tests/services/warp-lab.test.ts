@@ -197,13 +197,17 @@ describe('生成所有节点的 mihomo 配置（v2.51.3）', () => {
     expect(yaml).toContain('mixed-port: 7890');
     expect(yaml).toContain('proxy-groups:');
     expect(yaml).toContain('rules:');
-    // v2.51.7：模板化配置包含 DNS / TUN / include-all
+    // v2.51.8：复用主输出配置的 BASE_LAYER（DNS/TUN/sniffer/geox/ntp）
     expect(yaml).toContain('dns:');
     expect(yaml).toContain('enhanced-mode: fake-ip');
     expect(yaml).toContain('tun:');
     expect(yaml).toContain('mtu: 1280');
-    expect(yaml).toContain('include-all: true');
-    expect(yaml).toContain('ipv6: true');
+    expect(yaml).toContain('sniffer:');
+    expect(yaml).toContain('geox-url:');
+    expect(yaml).toContain('ipv6: false');
+    expect(yaml).toContain('GEOSITE,youtube,YouTube');
+    expect(yaml).toContain('name: 漏网之鱼');
+    expect(yaml).toContain('name: GLOBAL');
   });
 });
 

@@ -1,5 +1,19 @@
 # 更新日志
 
+## v2.51.8 — 2026-11-30
+
+WARP 实验配置改用项目主输出配置同一套 mihomo 基础框架。
+
+- 新增 `src/generator/mihomo-base.ts`，把主输出配置的 `BASE_LAYER`（DNS/TUN/sniffer/geox-url/ntp/profile）抽成独立模块，主输出与 WARP 实验共用，避免两份模板漂移。
+- `warp-lab.yaml` 不再使用精简模板，改为完整 BASE_LAYER：
+  - `dns.enable: true`，fake-ip，境外 DNS 通过 `#漏网之鱼` 走代理解析，避免污染；
+  - `tun.enable: true`，`stack: mixed`，`mtu: 1280`，`dns-hijack` + `strict-route` + `GEOIP,CN` 排除；
+  - `sniffer`、`geox-url`、`ntp`、`profile.store-selected/store-fake-ip`。
+- 策略组改成主输出同款命名：`节点选择` / `手动切换` / `自动选择` / `国外媒体` / `YouTube` / `Google服务` / `漏网之鱼` / `GLOBAL`。
+- 规则：`GEOSITE,youtube,YouTube`、`GEOSITE,google,Google服务`、Netflix/Disney/HBO/PrimeVideo → `国外媒体`，`MATCH,漏网之鱼`。
+- `自动选择` 使用 `https://www.gstatic.com/generate_204`、`timeout: 15000`、`expected-status: 204`、`max-failed-times: 3`。
+- 生成配置已用 `mihomo -t` 校验通过（GeoSite 正常加载）。
+
 ## v2.51.7 — 2026-11-30
 
 WARP 实验配置按 ClashMi 模板补全：DNS、TUN、15 秒握手、自动组。

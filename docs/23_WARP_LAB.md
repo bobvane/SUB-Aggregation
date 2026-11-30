@@ -68,20 +68,21 @@
 - 页面会保留最近一次验证结果；换 SNI 后再跑一次，可直接对比两次通过率。
 - 通过率仍然只代表「部署机视角」：从运行本项目的机器发起，不等于中国墙内可用。
 
-## 4.2 生成完整配置（v2.51.3 起，v2.51.7 模板化）
+## 4.2 生成完整配置（v2.51.3 起，v2.51.8 复用主输出框架）
 
 「已生成的节点」右侧有「生成所有节点的 mihomo 配置」按钮：下载 `warp-lab.yaml`，可直接导入 Clash / mihomo / ClashMi。
 
-v2.51.7 起配置按 ClashMi 模板补全：
+v2.51.8 起不再单独维护实验模板，而是直接复用项目主输出配置的 `BASE_LAYER`：
 
-- 全局：`ipv6: true`、`unified-delay: true`、`tcp-concurrent: true`；
-- `dns`：`fake-ip` + 国内 DNS（223.5.5.5 / 119.29.29.29）+ 境外 DoH fallback；
-- `tun`：`gVisor`、`auto-route`、`dns-hijack`、`mtu: 1280`；
-- `AUTO`：`url-test` + `include-all: true` + `exclude-type: direct`；
-- `PROXY`：`select`，显式列出 `AUTO` / `DIRECT` / 所有节点，可手动选节点；
-- 规则：`MATCH,PROXY`。
+- 源码：`src/generator/mihomo-base.ts` 的 `MIHOMO_BASE_LAYER`；
+- 主输出页（`src/generator/mihomo.ts`）与 WARP 实验共用同一份 DNS/TUN/sniffer/geox-url/ntp/profile；
+- `dns.enable: true`：fake-ip，境外 DNS 通过 `#漏网之鱼` 走代理解析，避免污染；
+- `tun`：`stack: mixed`、`dns-hijack`、`strict-route`、`route-exclude-address-set: [GEOIP,CN]`、`mtu: 1280`；
+- `sniffer`：HTTP/TLS/QUIC；
+- 策略组：`节点选择` / `手动切换` / `自动选择` / `国外媒体` / `YouTube` / `Google服务` / `漏网之鱼` / `GLOBAL`；
+- 规则：`GEOSITE,youtube,YouTube`、`GEOSITE,google,Google服务`、Netflix/Disney/HBO/PrimeVideo → `国外媒体`、`MATCH,漏网之鱼`。
 
-> **ClashMi 注意**：如果 ClashMi 自己管理 TUN，导入配置后仍以 ClashMi 的 TUN 设置为准。请把 ClashMi 的 TUN MTU 从默认 `4064` 改成 `1280`，否则大包会被黑洞，表现为「延迟测试能过、YouTube 打不开」。
+> **ClashMi 注意**：如果 ClashMi 自己管理 TUN，导入配置后仍以 ClashMi 的 TUN 设置为准。请把 ClashMi 的 TUN MTU 从默认 `4064` 改成 `1280`。
 
 ## 4.3 握手与扫描超时（v2.51.7）
 
