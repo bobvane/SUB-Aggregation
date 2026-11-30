@@ -1,6 +1,6 @@
 # 24 · 家宽实验（独立模块）
 
-> 版本：v2.50.9 起。**实验功能**，与节点列表 / 输出配置 / WARP 实验页完全隔离。
+> 版本：v2.50.9 起（v2.51.0 补充连接方式说明）。**实验功能**，与节点列表 / 输出配置 / WARP 实验页完全隔离。
 
 ## 1. 目的
 
@@ -47,6 +47,14 @@ LogType, Operator, Message, OpenVPN_ConfigData_Base64
 - 从 `OpenVPN_ConfigData_Base64` 解出 `.ovpn`，提取 `remote IP port` 与 `proto tcp/udp`；
 - 按 `CountryShort` 支持国家筛选；
 - 单次最多保留 300 个中继，按 `Score` 截断。
+
+### 3.1 连接方式（重要）
+
+- 这些中继是 **VPN Gate 的 OpenVPN**，**不是 HTTP/SOCKS5 代理**；
+- **不需要用户名/密码**：认证信息在 `.ovpn` 配置的 `<ca> / <cert> / <key> / tls-auth` 里；
+- 表里的「连接方式」是 OpenVPN 的底层传输：`OpenVPN · TCP` / `OpenVPN · UDP`；
+- v1 只做 TCP 端口探测，**不保存/导出 `.ovpn`**，所以本页目前不能直接拿来连接；
+  OpenVPN 隧道能力后续再加。
 
 ## 4. 住宅评分
 

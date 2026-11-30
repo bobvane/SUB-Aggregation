@@ -2555,7 +2555,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
     <div class="card st-section fade-up">
       <div class="st-sec-head">
         <span class="st-sec-ico">⚙️</span>
-        <div><h3>拉取设置</h3><p>总开关关闭时不拉取；开启后按间隔自动拉取 VPN Gate 列表。</p></div>
+        <div><h3>拉取设置</h3><p>总开关关闭时不拉取；开启后按间隔自动拉取 VPN Gate 的 OpenVPN 中继列表（不是 HTTP/SOCKS5）。</p></div>
       </div>
       <div class="st-stack">
         <div class="st-field">
@@ -2608,7 +2608,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div class="table-scroll" style="max-height:560px;overflow:auto">
         <table class="nd-table">
-          <thead><tr><th>国家</th><th>IP</th><th>端口</th><th>协议</th><th>运营商</th><th>分类</th><th>置信度</th><th>自报延迟</th><th>端口可达</th><th>操作</th></tr></thead>
+          <thead><tr><th>国家</th><th>IP</th><th>端口</th><th>连接方式</th><th>运营商</th><th>分类</th><th>置信度</th><th>自报延迟</th><th>端口可达</th><th>操作</th></tr></thead>
           <tbody id="homeLabBody"></tbody>
         </table>
       </div>
@@ -2622,8 +2622,9 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div class="st-stack" style="gap:8px;color:var(--muted);font-size:13px;line-height:1.6">
         <div>• 只读写 home_lab:*，不进入节点列表、输出配置、测速或调度。</div>
+        <div>• 这些是 VPN Gate 的 <b>OpenVPN</b> 中继，不是 HTTP/SOCKS5 代理；无需用户名/密码，认证在 .ovpn 证书里。</div>
         <div>• 分类来自 ip-api + ipapi.is 的 ASN/ISP/hosting/mobile 等信号，仅供参考。</div>
-        <div>• 当前只做 TCP 端口可达测试；OpenVPN 隧道/测速后续再加。</div>
+        <div>• 当前只做 TCP 端口探测，暂不提供 .ovpn 下载/连接；OpenVPN 隧道/测速后续再加。</div>
         <div>• VPN Gate 中继质量参差、寿命短，建议间隔 12 小时以上。</div>
       </div>
     </div>
@@ -6411,7 +6412,7 @@ function renderHomeLab() {
         <td>${escHtml(n.countryShort || '—')}</td>
         <td style="font-family:var(--font-mono);font-size:12px">${escHtml(n.ip)}</td>
         <td>${n.port}</td>
-        <td>${escHtml(String(n.proto || 'unknown').toUpperCase())}</td>
+        <td title="VPN Gate OpenVPN 中继；无需用户名/密码，认证在 .ovpn 证书里">${escHtml(n.proto === 'udp' ? 'OpenVPN · UDP' : n.proto === 'tcp' ? 'OpenVPN · TCP' : 'OpenVPN')}</td>
         <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(n.operator || '')}">${escHtml(n.operator || '—')}</td>
         <td><span style="color:${color};font-weight:600">${escHtml(cls)}</span></td>
         <td>${n.confidence != null ? n.confidence + '%' : '—'}</td>
