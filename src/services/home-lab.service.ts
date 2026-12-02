@@ -27,7 +27,7 @@ export const HOME_LAB_INTEL_PREFIX = 'home_lab:intel:';
 export const HOME_LAB_OVPN_PREFIX = 'home_lab:ovpn:';
 
 export const HOME_LAB_DEFAULT_SOURCE_URL = 'https://www.vpngate.net/api/iphone/';
-export const HOME_LAB_DEFAULT_INTERVAL_HOURS = 12;
+export const HOME_LAB_DEFAULT_INTERVAL_HOURS = 1;
 export const HOME_LAB_MAX_NODES = 300;
 export const HOME_LAB_MAX_CSV_BYTES = 8 * 1024 * 1024;
 export const HOME_LAB_INTEL_TTL_SECONDS = 7 * 24 * 3600;
@@ -142,7 +142,7 @@ function normalizeSettings(raw: Partial<HomeLabSettings> | null | undefined): Ho
     enabled: raw?.enabled === true,
     sourceUrl: /^https?:\/\//i.test(url) ? url : d.sourceUrl,
     intervalHours:
-      Number.isInteger(interval) && interval >= 1 && interval <= 168
+      Number.isInteger(interval) && interval >= 1 && interval <= 24
         ? interval
         : d.intervalHours,
     lastFetchAt:

@@ -2598,24 +2598,19 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div class="st-stack">
         <div class="st-field">
-          <label class="st-label" style="display:flex;align-items:center;gap:10px;cursor:pointer">
-            <input type="checkbox" id="homeLabEnabled" onchange="saveHomeLabSettings()">
-            <span>启用自动拉取</span>
-          </label>
+          <label class="st-label" for="homeLabInterval">拉取间隔</label>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <input class="st-input" id="homeLabInterval" type="number" min="1" max="24" step="1" value="1" style="max-width:110px" onchange="saveHomeLabSettings()">
+            <span class="st-hint">小时（1-24，默认 1）</span>
+            <span style="flex:1 1 auto"></span>
+            <button type="button" class="switch" id="homeLabEnabledSwitch" role="switch" aria-checked="false" onclick="toggleHomeLabEnabled()"><i></i></button>
+            <span class="st-hint" id="homeLabEnabledLabel">启用自动拉取</span>
+          </div>
           <p class="st-hint" id="homeLabStatusText">未启用。</p>
         </div>
         <div class="st-field">
           <label class="st-label" for="homeLabSource">源地址</label>
           <input class="st-input" id="homeLabSource" placeholder="https://www.vpngate.net/api/iphone/" onchange="saveHomeLabSettings()">
-        </div>
-        <div class="st-field">
-          <label class="st-label" for="homeLabInterval">拉取间隔</label>
-          <select class="st-input" id="homeLabInterval" style="max-width:200px" onchange="saveHomeLabSettings()">
-            <option value="6">6 小时</option>
-            <option value="12" selected>12 小时</option>
-            <option value="24">24 小时</option>
-            <option value="48">48 小时</option>
-          </select>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button type="button" class="btn btn-primary" id="homeLabFetchBtn" onclick="fetchHomeLab()">立即拉取</button>
@@ -2666,7 +2661,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div>• 只读写 home_lab:*，不进入节点列表、输出配置、测速或调度。</div>
         <div>• 这些是 VPN Gate 的 <b>OpenVPN</b> 中继，不是 HTTP/SOCKS5 代理；无需用户名/密码，认证在 .ovpn 证书里。</div>
         <div>• 分类来自 ip-api + ipapi.is 的 ASN/ISP/hosting/mobile 等信号，仅供参考。</div>
-        <div>• 「端口可达」只对 OpenVPN/TCP 中继有意义；UDP 中继显示「UDP（需隧道）」，不能用 TCP 探测。</div>
+        <div>• 「TCP 端口」只对 TCP 中继有意义；UDP 中继不做 TCP 探测，请用「隧道」测试。端口通不等于 OpenVPN 隧道可用。</div>
         <div>• 使用方式：点「配置」复制 .ovpn，用 OpenVPN 客户端或 mihomo <code>type: openvpn</code> 导入；无需用户名/密码，认证在证书里。</div>
         <div>• 如果「配置」提示未缓存，点一次「立即拉取」刷新列表即可（升级前的旧数据没有 .ovpn 缓存）。</div>
         <div>• 「配置」是单条原始 .ovpn（给 OpenVPN 客户端）；勾选若干中继后点「生成选中中继的 mihomo 配置」，会下载只包含选中项的完整配置（<code>type: openvpn</code>）。</div>
@@ -6473,22 +6468,20 @@ function renderHomeLab() {
   const nodeIds = new Set(nodes.map((n) => n.id));
   homeLabSelected = new Set([...homeLabSelected].filter((id) => nodeIds.has(id)));
 
-  const enabledEl = document.getElementById('homeLabEnabled');
-  if (enabledEl) enabledEl.checked = !!s.enabled;
+  const enabledSwitch = document.getElementById('homeLabEnabledSwitch');
+  if (enabledSwitch) {
+    enabledSwitch.classList.toggle('on', !!s.enabled);
+    enabledSwitch.setAttribute('aria-checked', String(!!s.enabled));
+  }
+  const enabledLabel = document.getElementById('homeLabEnabledLabel');
+  if (enabledLabel) enabledLabel.textContent = s.enabled ? '已启用自动拉取' : '启用自动拉取';
   const sourceEl = document.getElementById('homeLabSource');
   if (sourceEl && document.activeElement !== sourceEl) {
     sourceEl.value = s.sourceUrl || (homeLabState.defaults && homeLabState.defaults.sourceUrl) || '';
   }
   const intervalEl = document.getElementById('homeLabInterval');
-  if (intervalEl) {
-    const want = String(s.intervalHours || 12);
-    if (![...intervalEl.options].some((o) => o.value === want)) {
-      const opt = document.createElement('option');
-      opt.value = want;
-      opt.textContent = `${want} 小时`;
-      intervalEl.appendChild(opt);
-    }
-    intervalEl.value = want;
+  if (intervalEl && document.activeElement !== intervalEl) {
+    intervalEl.value = String(s.intervalHours || 1);
   }
 
   const statusEl = document.getElementById('homeLabStatusText');
@@ -6497,7 +6490,7 @@ function renderHomeLab() {
       statusEl.textContent = '已关闭：不会自动拉取，手动拉取仍可用。';
     } else {
       const next = s.lastAttemptAt
-        ? s.lastAttemptAt + (s.intervalHours || 12) * 3600 * 1000
+        ? s.lastAttemptAt + (s.intervalHours || 1) * 3600 * 1000
         : null;
       statusEl.textContent = `已启用 · 上次尝试 ${fmtHomeLabTime(s.lastAttemptAt)} · 下次约 ${fmtHomeLabTime(next)}`;
     }
@@ -6614,10 +6607,26 @@ function renderHomeLab() {
     .join('');
 }
 
+function toggleHomeLabEnabled() {
+  homeLabState.settings = {
+    ...(homeLabState.settings || {}),
+    enabled: !(homeLabState.settings?.enabled),
+  };
+  renderHomeLab();
+  saveHomeLabSettings();
+}
+
 async function saveHomeLabSettings() {
-  const enabled = !!document.getElementById('homeLabEnabled')?.checked;
+  const enabled = !!homeLabState.settings?.enabled;
   const sourceUrl = (document.getElementById('homeLabSource')?.value || '').trim();
-  const intervalHours = Number(document.getElementById('homeLabInterval')?.value) || 12;
+  const intervalInput = document.getElementById('homeLabInterval');
+  const rawInterval = Number(intervalInput?.value);
+  const intervalHours = Number.isFinite(rawInterval)
+    ? Math.max(1, Math.min(24, Math.round(rawInterval)))
+    : 1;
+  if (intervalInput && intervalInput.value !== String(intervalHours)) {
+    intervalInput.value = String(intervalHours);
+  }
   try {
     const res = await api('/home-lab/settings', {
       method: 'POST',
@@ -6626,7 +6635,7 @@ async function saveHomeLabSettings() {
     const s = res && res.data && res.data.settings;
     if (s) homeLabState.settings = s;
     renderHomeLab();
-    toast(enabled ? '家宽实验已启用' : '家宽实验已关闭');
+    toast('家宽实验设置已保存');
   } catch (e) {
     toast('保存失败：' + ((e && e.message) || '未知错误'), 'error');
     await loadHomeLab();

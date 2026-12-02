@@ -16,7 +16,7 @@
 
 本模块**只**读写以下 KV 键：
 
-- `home_lab:settings`（总开关、源地址、间隔、上次拉取/错误）
+- `home_lab:settings`（启用开关、源地址、间隔 1-24 小时、上次拉取/错误）
 - `home_lab:nodes`（解析后的中继列表）
 - `home_lab:intel:<ip>`（IP 情报缓存，7 天 TTL）
 
@@ -115,7 +115,7 @@ is_datacenter,is_vpn,is_proxy,is_tor,company.type,asn.type
 ## 5. 调度
 
 - 总开关关闭：`maybeFetchHomeLab` 直接返回，不拉取；
-- 开启后：由项目每分钟 cron 调用，按 `intervalHours`（默认 12 小时，可选 6/12/24/48）判断是否到点；
+- 开启后：由项目每分钟 cron 调用，按 `intervalHours`（默认 1 小时，可填 1-24）判断是否到点；
 - 用 `lastAttemptAt` 防抖：失败后不会每分钟重试；
 - 手动「立即拉取」不受间隔限制。
 
@@ -136,7 +136,7 @@ is_datacenter,is_vpn,is_proxy,is_tor,company.type,asn.type
 
 - v1 只做 **TCP 端口可达**；UDP 中继不能用 TCP 探测，显示「UDP（需隧道）」，用「配置」复制 `.ovpn` 连接。
 - 本页不运行 OpenVPN 隧道/握手/测速；后续再加。
-- VPN Gate 中继质量参差、寿命短；建议间隔 12 小时以上。
+- VPN Gate 中继质量参差、寿命短；可按需把间隔调到 6-24 小时，默认 1 小时。
 - 「住宅」是启发式评分，不是 100% 证明；页面会显示置信度与理由。
 - 免费情报接口有额度/限流；失败时保留 ip-api 结果，不阻塞列表。
 

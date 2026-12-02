@@ -1185,9 +1185,9 @@ export function createApp(deps: AppDeps): Hono {
       patch.sourceUrl = url;
     }
     if (typeof body.intervalHours === 'number') {
-      if (!Number.isInteger(body.intervalHours) || body.intervalHours < 1 || body.intervalHours > 168) {
+      if (!Number.isInteger(body.intervalHours) || body.intervalHours < 1 || body.intervalHours > 24) {
         return c.json(
-          { success: false, error: { code: 'HOME_LAB_BAD_INTERVAL', message: '拉取间隔必须是 1-168 小时' } },
+          { success: false, error: { code: 'HOME_LAB_BAD_INTERVAL', message: '拉取间隔必须是 1-24 小时' } },
           400
         );
       }
