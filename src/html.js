@@ -8311,10 +8311,32 @@ async function pollChainLabTest(jobId, kind) {
       } else if (kind === 'home') {
         chainLabState.lastExitTest = job;
         applyChainExitResults(job);
+      } else if (chainTestSingleName) {
+        // 单条测试只更新这一条，不能把其它两条的状态/延迟/错误清空。
+        const prev = chainLabState.lastTest;
+        const names = new Set((chainLabPreview?.chains || []).map((c) => c.name));
+        if (prev && Array.isArray(prev.results)) {
+          const byName = new Map(prev.results.map((r) => [r.name, r]));
+          for (const r of job.results) byName.set(r.name, r);
+          let merged = [...byName.values()];
+          if (names.size > 0) merged = merged.filter((r) => names.has(r.name));
+          chainLabState.lastTest = {
+            ...job,
+            results: merged,
+            total: merged.length,
+            processed: merged.length,
+            alive: merged.filter((r) => r.status === 'alive').length,
+            failed: merged.filter((r) => r.status === 'failed').length,
+            unknown: merged.filter((r) => r.status === 'unknown').length,
+          };
+        } else {
+          chainLabState.lastTest = job;
+        }
+        chainShowLastTest = true;
       } else {
         chainLabState.lastTest = job;
         // 全量测试时保留已生成列表里的 homeId/yaml，否则单条测试/复制按钮会消失。
-        if (!chainTestSingleName && (!chainLabPreview || !Array.isArray(chainLabPreview.chains) || chainLabPreview.chains.length === 0)) {
+        if (!chainLabPreview || !Array.isArray(chainLabPreview.chains) || chainLabPreview.chains.length === 0) {
           chainLabPreview = {
             chains: job.results.map((r) => ({ name: r.name, countryShort: r.countryShort })),
           };

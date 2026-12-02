@@ -11,6 +11,8 @@ import type { FetchFn } from '@/engine/http-client';
 import type { KVStorage } from '@/storage/kv';
 import {
   CHAIN_LAB_LAST_TEST_KEY,
+  CHAIN_TEST_ATTEMPTS,
+  CHAIN_TEST_TIMEOUT_MS,
   buildChainLabConfig,
   buildHomeExitTestConfig,
   buildWarpEntriesTestConfig,
@@ -113,6 +115,13 @@ async function seed(storage: KVStorage) {
 }
 
 const failFetch: FetchFn = async () => new Response('down', { status: 500 });
+
+describe('跳速 API 参数边界', () => {
+  it('timeout 不超过 mihomo 的 int16 上限，且保留重试', () => {
+    expect(CHAIN_TEST_TIMEOUT_MS).toBeLessThanOrEqual(32767);
+    expect(CHAIN_TEST_ATTEMPTS).toBeGreaterThanOrEqual(2);
+  });
+});
 
 describe('链式配置生成', () => {
   it('一个 WARP 入口 + 多个家宽出口 → 每条链带 dialer-proxy，并复用主输出模板', async () => {

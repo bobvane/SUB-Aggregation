@@ -504,10 +504,14 @@ function randomId(): string {
 
 // ===== 真实执行：一个 mihomo 核心 + 链式代理 =====
 
-/** 链式组合升级到 60 秒：WARP + OpenVPN 双层握手在部分网络会超过 35 秒 */
-export const CHAIN_TEST_TIMEOUT_MS = 60000;
+/**
+ * mihomo 的 /proxies/:name/delay 把 timeout 按 int16 解析（最大 32767），
+ * 传 35000/60000 会直接返回 400 "Body invalid"——这是链式测试全失败的真实原因。
+ * 单次固定 30 秒，最多重试 2 次，总时间仍可覆盖约 60 秒的双层握手。
+ */
+export const CHAIN_TEST_TIMEOUT_MS = 30000;
 export const CHAIN_TEST_CONCURRENCY = 2;
-export const CHAIN_TEST_ATTEMPTS = 1;
+export const CHAIN_TEST_ATTEMPTS = 2;
 export const CHAIN_TEST_URL = 'http://www.gstatic.com/generate_204';
 
 function resolveCorePath(): string | null {
@@ -555,12 +559,14 @@ async function testOne(
   name: string,
   timeoutMs: number
 ): Promise<{ latency: number | null; error: string | null }> {
+  // mihomo API 的 timeout 按 int16 解析：>32767 会返回 Body invalid。
+  const safeTimeout = Math.max(1000, Math.min(32767, Math.floor(timeoutMs)));
   try {
     const res = await fetch(
-      `http://127.0.0.1:${port}/proxies/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(CHAIN_TEST_URL)}&timeout=${timeoutMs}`,
+      `http://127.0.0.1:${port}/proxies/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(CHAIN_TEST_URL)}&timeout=${safeTimeout}`,
       {
         headers: { Authorization: `Bearer ${secret}` },
-        signal: AbortSignal.timeout(timeoutMs + 3000),
+        signal: AbortSignal.timeout(safeTimeout + 3000),
       }
     );
     const data = (await res.json().catch(() => ({}))) as { delay?: unknown; message?: unknown };
