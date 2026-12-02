@@ -2867,6 +2867,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <label class="st-label" for="chainWarpSelect">WARP 入口</label>
         <select class="st-input" id="chainWarpSelect" onchange="onChainWarpChange()"></select>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="btn btn-sm" id="chainGenerateWarpBtn" onclick="generateWarpFromScan()" style="display:none">从扫描结果生成 WARP 节点</button>
           <button type="button" class="btn btn-sm" id="chainEntryTestBtn" onclick="startChainEntryTest()">测试全部入口</button>
           <span class="st-hint" id="chainEntryStatus">入口未测试。</span>
         </div>
@@ -2889,7 +2890,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           <option value="proxy">代理/VPN</option>
           <option value="unknown">未知</option>
         </select>
-        <label class="warp-opt"><input type="checkbox" id="chainOnlyTcp" checked onchange="renderChainLab()"> 只显示 TCP 中继</label>
+        <label class="warp-opt"><input type="checkbox" id="chainOnlyTcp" onchange="renderChainLab()"> 只显示 TCP 中继</label>
         <span class="st-hint" id="chainHomeFilterInfo"></span>
         <button type="button" class="btn btn-sm" id="chainExitTestBtn" onclick="startChainExitTest()">测试选中出口</button>
         <button type="button" class="btn btn-sm" id="chainExitTestAllBtn" onclick="startChainExitTestAll()">测试全部出口</button>
@@ -7704,10 +7705,13 @@ function sortedChainWarpNodes() {
 function renderChainLab() {
   const warpNodes = sortedChainWarpNodes();
   const homeNodes = chainLabState.homeNodes || [];
+  const scanAlive = (chainLabState.lastWarpScan?.results || []).filter((r) => r.status === 'alive').length;
   const avail = document.getElementById('chainLabAvailability');
   if (avail) {
     if (warpNodes.length === 0 && homeNodes.length === 0) {
       avail.innerHTML = '还没有可组合的数据：请先到 <b>WARP 实验</b> 生成节点，并到 <b>家宽实验</b> 拉取中继。';
+    } else if (warpNodes.length === 0 && scanAlive > 0) {
+      avail.innerHTML = `检测到 <b>${scanAlive}</b> 个已验证的 WARP 端点，但还没有生成节点。点「从扫描结果生成 WARP 节点」即可。`;
     } else if (warpNodes.length === 0) {
       avail.innerHTML = '还没有 WARP 入口：请先到 <b>WARP 实验</b> 验证并生成至少 1 个节点。';
     } else if (homeNodes.length === 0) {
@@ -7715,6 +7719,10 @@ function renderChainLab() {
     } else {
       avail.textContent = `可用：${warpNodes.length} 个 WARP 入口 · ${homeNodes.length} 个家宽出口。`;
     }
+  }
+  const genWarpBtn = document.getElementById('chainGenerateWarpBtn');
+  if (genWarpBtn) {
+    genWarpBtn.style.display = warpNodes.length === 0 && scanAlive > 0 ? '' : 'none';
   }
 
   const warpSelect = document.getElementById('chainWarpSelect');
@@ -8145,6 +8153,40 @@ function applyChainExitResults(job) {
       error: r.error,
       checkedAt: Date.now(),
     };
+  }
+}
+
+async function generateWarpFromScan() {
+  const scan = chainLabState.lastWarpScan;
+  const alive = (scan?.results || []).filter((r) => r.status === 'alive');
+  if (alive.length === 0) {
+    toast('WARP 实验没有可用的扫描结果，请先去 WARP 实验验证端点', 'error');
+    return;
+  }
+  if (alive.length > 60) {
+    toast('扫描结果超过 60 个，请先在 WARP 实验减少节点', 'error');
+    return;
+  }
+  const btn = document.getElementById('chainGenerateWarpBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '生成中…'; }
+  try {
+    const items = alive.slice(0, 60).map((r) => ({
+      server: r.server,
+      port: Number(r.port),
+      transport: r.transport,
+    }));
+    const res = await api('/warp-lab/generate', {
+      method: 'POST',
+      body: JSON.stringify({ items, sni: scan.sni || undefined }),
+      timeout: 120000,
+    });
+    const nodes = res && res.data && res.data.nodes;
+    toast(`已从扫描结果生成 ${Array.isArray(nodes) ? nodes.length : 0} 个 WARP 节点`);
+    await loadChainLab();
+  } catch (e) {
+    toast('生成 WARP 节点失败：' + ((e && e.message) || '未知错误'), 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '从扫描结果生成 WARP 节点'; }
   }
 }
 

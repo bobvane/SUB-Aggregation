@@ -77,6 +77,7 @@ export interface ChainLabConfigResult {
 }
 
 export interface ChainLabWarpScanLite {
+  sni?: string;
   results: Array<{
     server: string;
     port: number;
@@ -136,8 +137,11 @@ async function readWarpScanLite(kv: KVStorage): Promise<ChainLabWarpScanLite | n
   try {
     const raw = await kv.get('warp_lab:last_scan');
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { results?: unknown };
-    return { results: Array.isArray(parsed.results) ? (parsed.results as ChainLabWarpScanLite['results']) : [] };
+    const parsed = JSON.parse(raw) as { results?: unknown; sni?: unknown };
+    return {
+      sni: typeof parsed.sni === 'string' ? parsed.sni : undefined,
+      results: Array.isArray(parsed.results) ? (parsed.results as ChainLabWarpScanLite['results']) : [],
+    };
   } catch {
     return null;
   }
