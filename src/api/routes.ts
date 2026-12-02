@@ -53,6 +53,7 @@ import {
 } from '@/services/core-probe.service';
 import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/core-upgrade.service';
 import {
+  CHAIN_LAB_LAST_CONFIG_KEY,
   CHAIN_LAB_LAST_ENTRY_KEY,
   CHAIN_LAB_LAST_EXIT_KEY,
   CHAIN_LAB_LAST_TEST_KEY,
@@ -1574,6 +1575,18 @@ export function createApp(deps: AppDeps): Hono {
         warpId,
         homeIds
       );
+      // 持久化节点列表（不重复存整份 yaml），刷新后仍能显示测试/复制/删除按钮
+      const meta = {
+        warp: result.warp,
+        chains: result.chains,
+        countries: result.countries,
+        total: result.total,
+        included: result.included,
+        skipped: result.skipped,
+        tlsAuth: result.tlsAuth,
+        tlsCrypt: result.tlsCrypt,
+      };
+      await storage.put(CHAIN_LAB_LAST_CONFIG_KEY, JSON.stringify(meta));
       return c.json({ success: true, data: result });
     } catch (e) {
       return c.json(
@@ -1581,6 +1594,15 @@ export function createApp(deps: AppDeps): Hono {
         400
       );
     }
+  });
+
+  app.post('/api/chain-lab/config/clear', requireAuth(auth), async (c) => {
+    try {
+      await storage.delete(CHAIN_LAB_LAST_CONFIG_KEY);
+    } catch {
+      // 忽略：键不存在
+    }
+    return c.json({ success: true, data: { cleared: true } });
   });
 
   // 测试全部 WARP 入口（下拉框显示每个入口的 ms 并排序）
@@ -1741,7 +1763,12 @@ export function createApp(deps: AppDeps): Hono {
 
   app.post('/api/chain-lab/clear', requireAuth(auth), async (c) => {
     await Promise.all(
-      [CHAIN_LAB_LAST_TEST_KEY, CHAIN_LAB_LAST_ENTRY_KEY, CHAIN_LAB_LAST_EXIT_KEY].map((key) =>
+      [
+        CHAIN_LAB_LAST_TEST_KEY,
+        CHAIN_LAB_LAST_ENTRY_KEY,
+        CHAIN_LAB_LAST_EXIT_KEY,
+        CHAIN_LAB_LAST_CONFIG_KEY,
+      ].map((key) =>
         storage.delete(key).catch(() => undefined)
       )
     );

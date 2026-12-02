@@ -35,6 +35,8 @@ import { readWarpLabNodes, type WarpLabNode } from '@/services/warp-lab.service'
 export const CHAIN_LAB_LAST_TEST_KEY = 'chain_lab:last_test';
 export const CHAIN_LAB_LAST_ENTRY_KEY = 'chain_lab:last_entry_test';
 export const CHAIN_LAB_LAST_EXIT_KEY = 'chain_lab:last_exit_test';
+/** 最近一次生成的链式节点列表（不含整份 yaml，只保留每条链的 yaml） */
+export const CHAIN_LAB_LAST_CONFIG_KEY = 'chain_lab:last_config';
 /** 单次最多生成多少条链（防止 300 个家宽中继 × 1 个入口撑爆配置） */
 export const CHAIN_LAB_MAX_CHAINS = 60;
 /** 单次最多测试多少条链（OpenVPN 握手慢，避免一次跑太久） */
@@ -74,12 +76,24 @@ export interface ChainLabConfigResult {
   tlsCrypt: number;
 }
 
+export interface ChainLabLastConfig {
+  warp: ChainLabWarpMeta;
+  chains: ChainLabChainMeta[];
+  countries: ChainLabCountry[];
+  total: number;
+  included: number;
+  skipped: number;
+  tlsAuth: number;
+  tlsCrypt: number;
+}
+
 export interface ChainLabStatus {
   warpNodes: ChainLabWarpMeta[];
   homeNodes: HomeLabNode[];
   lastTest: ChainTestJobPublic | null;
   lastEntryTest: ChainTestJobPublic | null;
   lastExitTest: ChainTestJobPublic | null;
+  lastConfig: ChainLabLastConfig | null;
   defaults: {
     maxChains: number;
     maxTest: number;
@@ -106,20 +120,34 @@ async function readTest(kv: KVStorage, key: string): Promise<ChainTestJobPublic 
   }
 }
 
+async function readLastConfig(kv: KVStorage): Promise<ChainLabLastConfig | null> {
+  try {
+    const raw = await kv.get(CHAIN_LAB_LAST_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ChainLabLastConfig;
+    return parsed && Array.isArray(parsed.chains) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readChainLabStatus(kv: KVStorage): Promise<ChainLabStatus> {
-  const [warpNodes, homeNodes, lastTest, lastEntryTest, lastExitTest] = await Promise.all([
-    readWarpLabNodes(kv),
-    readHomeLabNodes(kv),
-    readTest(kv, CHAIN_LAB_LAST_TEST_KEY),
-    readTest(kv, CHAIN_LAB_LAST_ENTRY_KEY),
-    readTest(kv, CHAIN_LAB_LAST_EXIT_KEY),
-  ]);
+  const [warpNodes, homeNodes, lastTest, lastEntryTest, lastExitTest, lastConfig] =
+    await Promise.all([
+      readWarpLabNodes(kv),
+      readHomeLabNodes(kv),
+      readTest(kv, CHAIN_LAB_LAST_TEST_KEY),
+      readTest(kv, CHAIN_LAB_LAST_ENTRY_KEY),
+      readTest(kv, CHAIN_LAB_LAST_EXIT_KEY),
+      readLastConfig(kv),
+    ]);
   return {
     warpNodes: warpNodes.map(toChainWarpMeta),
     homeNodes,
     lastTest,
     lastEntryTest,
     lastExitTest,
+    lastConfig,
     defaults: { maxChains: CHAIN_LAB_MAX_CHAINS, maxTest: CHAIN_LAB_MAX_TEST },
   };
 }
