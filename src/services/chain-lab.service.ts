@@ -76,6 +76,16 @@ export interface ChainLabConfigResult {
   tlsCrypt: number;
 }
 
+export interface ChainLabWarpScanLite {
+  results: Array<{
+    server: string;
+    port: number;
+    transport: string;
+    status: string;
+    latency: number | null;
+  }>;
+}
+
 export interface ChainLabLastConfig {
   warp: ChainLabWarpMeta;
   chains: ChainLabChainMeta[];
@@ -94,6 +104,8 @@ export interface ChainLabStatus {
   lastEntryTest: ChainTestJobPublic | null;
   lastExitTest: ChainTestJobPublic | null;
   lastConfig: ChainLabLastConfig | null;
+  /** WARP 实验页最近一次扫描结果；链式页入口 ms 可直接复用 */
+  lastWarpScan: ChainLabWarpScanLite | null;
   defaults: {
     maxChains: number;
     maxTest: number;
@@ -120,6 +132,17 @@ async function readTest(kv: KVStorage, key: string): Promise<ChainTestJobPublic 
   }
 }
 
+async function readWarpScanLite(kv: KVStorage): Promise<ChainLabWarpScanLite | null> {
+  try {
+    const raw = await kv.get('warp_lab:last_scan');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { results?: unknown };
+    return { results: Array.isArray(parsed.results) ? (parsed.results as ChainLabWarpScanLite['results']) : [] };
+  } catch {
+    return null;
+  }
+}
+
 async function readLastConfig(kv: KVStorage): Promise<ChainLabLastConfig | null> {
   try {
     const raw = await kv.get(CHAIN_LAB_LAST_CONFIG_KEY);
@@ -132,7 +155,7 @@ async function readLastConfig(kv: KVStorage): Promise<ChainLabLastConfig | null>
 }
 
 export async function readChainLabStatus(kv: KVStorage): Promise<ChainLabStatus> {
-  const [warpNodes, homeNodes, lastTest, lastEntryTest, lastExitTest, lastConfig] =
+  const [warpNodes, homeNodes, lastTest, lastEntryTest, lastExitTest, lastConfig, lastWarpScan] =
     await Promise.all([
       readWarpLabNodes(kv),
       readHomeLabNodes(kv),
@@ -140,6 +163,7 @@ export async function readChainLabStatus(kv: KVStorage): Promise<ChainLabStatus>
       readTest(kv, CHAIN_LAB_LAST_ENTRY_KEY),
       readTest(kv, CHAIN_LAB_LAST_EXIT_KEY),
       readLastConfig(kv),
+      readWarpScanLite(kv),
     ]);
   return {
     warpNodes: warpNodes.map(toChainWarpMeta),
@@ -148,6 +172,7 @@ export async function readChainLabStatus(kv: KVStorage): Promise<ChainLabStatus>
     lastEntryTest,
     lastExitTest,
     lastConfig,
+    lastWarpScan,
     defaults: { maxChains: CHAIN_LAB_MAX_CHAINS, maxTest: CHAIN_LAB_MAX_TEST },
   };
 }

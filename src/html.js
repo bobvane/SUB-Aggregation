@@ -2865,7 +2865,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           <p>1 个 WARP 入口 × 选中的 N 个家宽出口 = N 条链式代理。所有链共用同一个 WARP 入口，只建立一条 MASQUE 隧道。</p>
         </div>
       </div>
-      <div class="st-hint" id="chainLabAvailability">正在加载…</div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <div class="st-hint" id="chainLabAvailability">正在加载…</div>
+        <button type="button" class="btn btn-sm" onclick="loadChainLab()">刷新数据</button>
+      </div>
     </div>
 
     <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
@@ -7595,7 +7598,23 @@ let chainPreferredWarpId = null;
 let chainLabPreview = null;
 let chainShowLastTest = true;
 
+let chainLabRefreshBound = false;
+let chainLabLoading = false;
+function bindChainLabRefresh() {
+  if (chainLabRefreshBound) return;
+  chainLabRefreshBound = true;
+  window.addEventListener('focus', () => {
+    if (state.currentPage === 'chain-lab' && !chainTestJobId) loadChainLab();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.currentPage === 'chain-lab' && !chainTestJobId) loadChainLab();
+  });
+}
+
 async function loadChainLab() {
+  if (chainLabLoading) return;
+  chainLabLoading = true;
+  bindChainLabRefresh();
   try {
     const res = await api('/chain-lab/status');
     const d = (res && res.data) || {};
@@ -7605,22 +7624,70 @@ async function loadChainLab() {
       lastTest: d.lastTest || null,
       lastEntryTest: d.lastEntryTest || null,
       lastExitTest: d.lastExitTest || null,
+      lastWarpScan: d.lastWarpScan || null,
       defaults: d.defaults || { maxChains: 60, maxTest: 20 },
     };
-    if (d.lastConfig && Array.isArray(d.lastConfig.chains) && d.lastConfig.chains.length > 0) {
-      chainLabPreview = d.lastConfig;
-      chainHomeSelected = new Set(
-        d.lastConfig.chains.map((c) => c.homeId).filter((id) => typeof id === 'string' && id)
-      );
-      if (d.lastConfig.warp?.id) chainPreferredWarpId = d.lastConfig.warp.id;
-      chainShowLastTest = false;
+    const homeIds = new Set(chainLabState.homeNodes.map((n) => n.id));
+    const warpNames = new Set(chainLabState.warpNodes.map((n) => n.name));
+
+    // 共享数据刷新后，清理指向已消失节点的旧测试/旧链式列表，避免看起来“不联动”。
+    const lastEntry = chainLabState.lastEntryTest;
+    if (lastEntry && Array.isArray(lastEntry.results)) {
+      const filtered = lastEntry.results.filter((r) => warpNames.has(r.name));
+      chainLabState.lastEntryTest = filtered.length
+        ? { ...lastEntry, results: filtered, total: filtered.length, processed: filtered.length,
+            alive: filtered.filter((r) => r.status === 'alive').length,
+            failed: filtered.filter((r) => r.status === 'failed').length,
+            unknown: filtered.filter((r) => r.status === 'unknown').length }
+        : null;
     }
-    const ids = new Set(chainLabState.homeNodes.map((n) => n.id));
-    chainHomeSelected = new Set([...chainHomeSelected].filter((id) => ids.has(id)));
-    chainShowLastTest = true;
+    const lastExit = chainLabState.lastExitTest;
+    if (lastExit && Array.isArray(lastExit.results)) {
+      const filtered = lastExit.results.filter((r) => !r.id || homeIds.has(r.id));
+      chainLabState.lastExitTest = filtered.length
+        ? { ...lastExit, results: filtered, total: filtered.length, processed: filtered.length,
+            alive: filtered.filter((r) => r.status === 'alive').length,
+            failed: filtered.filter((r) => r.status === 'failed').length,
+            unknown: filtered.filter((r) => r.status === 'unknown').length }
+        : null;
+    }
+    const lastChain = chainLabState.lastTest;
+    if (lastChain && Array.isArray(lastChain.results)) {
+      const filtered = lastChain.results.filter((r) =>
+        chainLabState.homeNodes.some((n) => r.name.endsWith(\`-\${n.ip}-\${n.port}\`))
+      );
+      chainLabState.lastTest = filtered.length
+        ? { ...lastChain, results: filtered, total: filtered.length, processed: filtered.length,
+            alive: filtered.filter((r) => r.status === 'alive').length,
+            failed: filtered.filter((r) => r.status === 'failed').length,
+            unknown: filtered.filter((r) => r.status === 'unknown').length }
+        : null;
+    }
+
+    if (d.lastConfig && Array.isArray(d.lastConfig.chains) && d.lastConfig.chains.length > 0) {
+      const valid = d.lastConfig.chains.filter((c) => homeIds.has(c.homeId));
+      if (valid.length !== d.lastConfig.chains.length) {
+        toast('家宽列表已更新，旧链式节点已清理，请重新生成配置');
+      }
+      if (valid.length > 0) {
+        chainLabPreview = { ...d.lastConfig, chains: valid, included: valid.length };
+        chainHomeSelected = new Set(valid.map((c) => c.homeId));
+        if (d.lastConfig.warp?.id && chainLabState.warpNodes.some((n) => n.id === d.lastConfig.warp.id)) {
+          chainPreferredWarpId = d.lastConfig.warp.id;
+        }
+        chainShowLastTest = false;
+      } else {
+        chainLabPreview = null;
+        chainHomeSelected = new Set();
+      }
+    }
+    if (!chainLabPreview) chainShowLastTest = true;
+    chainHomeSelected = new Set([...chainHomeSelected].filter((id) => homeIds.has(id)));
     renderChainLab();
   } catch (e) {
     toast('加载链式实验失败：' + ((e && e.message) || '未知错误'), 'error');
+  } finally {
+    chainLabLoading = false;
   }
 }
 
@@ -7638,6 +7705,18 @@ function chainWarpLatencyMap() {
   const job = chainLabState.lastEntryTest;
   if (job && Array.isArray(job.results)) {
     for (const r of job.results) map.set(r.name, r);
+  }
+  // 链式页还没单独测入口时，直接复用 WARP 实验页最近一次扫描结果。
+  const scan = chainLabState.lastWarpScan;
+  if (scan && Array.isArray(scan.results)) {
+    for (const n of chainLabState.warpNodes || []) {
+      if (map.has(n.name)) continue;
+      const r = scan.results.find(
+        (x) => x.server === n.server && Number(x.port) === Number(n.port)
+          && String(x.transport) === String(n.transport)
+      );
+      if (r) map.set(n.name, r);
+    }
   }
   return map;
 }
@@ -7857,7 +7936,13 @@ function renderChainEntryStatus() {
   if (!el) return;
   const job = chainLabState.lastEntryTest;
   const results = job && Array.isArray(job.results) ? job.results : [];
-  if (results.length === 0) { el.textContent = '入口未测试。'; return; }
+  if (results.length === 0) {
+    const hasScan = !!chainLabState.lastWarpScan?.results?.length;
+    el.textContent = hasScan
+      ? '入口未单独测试；下拉 ms 来自 WARP 实验最近一次扫描。'
+      : '入口未测试。';
+    return;
+  }
   const alive = results.filter((r) => r.status === 'alive');
   const best = alive
     .map((r) => r.latency)

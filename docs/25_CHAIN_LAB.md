@@ -28,7 +28,9 @@
 
 只写：
 
-- `chain_lab:last_test`（最近一次链式测试结果，用于刷新后回显）
+- `chain_lab:last_test`（最近一次链式组合测试）
+- `chain_lab:last_entry_test` / `chain_lab:last_exit_test`（入口/出口测试缓存）
+- `chain_lab:last_config`（最近一次生成的链式节点列表，用于刷新后保留操作按钮）
 
 不写：
 
@@ -36,6 +38,18 @@
 - 项目输出配置、代理组、国家组、调度任务
 
 删除本页（导航、页面、JS、路由、服务）后，两个实验页不受影响。
+
+### 2.1 与两个实验页的数据共享（v2.52.4）
+
+链式页**不维护自己的家宽/WARP 节点副本**，每次刷新都重新读取：
+
+- WARP 入口：`warp_lab:nodes`；
+- WARP 入口延迟：优先 `chain_lab:last_entry_test`；没有时复用 `warp_lab:last_scan`；
+- 家宽出口：`home_lab:nodes`；
+- 家宽隧道状态：直接读 `home_lab:nodes[*].tunnel`（与家宽页「测试当前列表隧道」共享）；
+- `.ovpn`：`home_lab:ovpn:<id>`。
+
+页面提供「刷新数据」按钮；窗口重新获得焦点或标签页重新可见时也会自动刷新。刷新时会清理已消失节点对应的旧测试结果和旧链式列表，并提示重新生成。
 
 ## 3. 组合规则（v1）
 
