@@ -133,7 +133,8 @@ rules:
 3. **测试选中链式节点**：WARP → OpenVPN 端到端，单次 30 秒、最多 2 次（总约 60 秒）。mihomo 的 `/proxies/:name/delay` 把 `timeout` 按 int16 解析，最大 32767；传 35000/60000 会返回 400 `Body invalid`，所以单次固定 30000 并在代码里 clamp。
 
 - 测试在部署机上启动临时 mihomo 核心；
-- 临时核心会禁用 TUN 和 DNS 监听，避免与部署机现有 Clash/TUN 或 53 端口冲突；
+- 临时核心使用最小配置：禁用 TUN/sniffer，DNS 只用简单 redir-host，避免与部署机现有 Clash/TUN 或 53 端口冲突；
+- 上一个核心真正退出后才启动下一个，避免连续测试第 2/3 个报「测速核心启动失败」；
 - 用 `/proxies/<name>/delay` 发起真实 HTTP 请求；
 - 并发 2，单次最多 20 个；
 - 结果分 `alive` / `failed` / `unknown`；

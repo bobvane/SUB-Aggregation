@@ -640,15 +640,18 @@ async function runWithCore(
     parsed['mixed-port'] = mixedPort;
     parsed['external-controller'] = `127.0.0.1:${controllerPort}`;
     parsed.secret = secret;
-    parsed['log-level'] = 'silent';
-    // 临时测速核心只需要代理定义：禁用 TUN / DNS 监听，避免与部署机
-    // 已有的 Clash/TUN 或 53 端口冲突。代理 delay 测试不依赖它们。
-    if (parsed.tun && typeof parsed.tun === 'object') {
-      (parsed.tun as Record<string, unknown>).enable = false;
-    }
-    if (parsed.dns && typeof parsed.dns === 'object') {
-      (parsed.dns as Record<string, unknown>).listen = '';
-    }
+    parsed['log-level'] = 'error';
+    // 临时测速核心只需要代理定义：禁用 TUN / sniffer / 复杂 DNS，
+    // 避免与部署机已有 Clash/TUN/53 端口冲突，也避免启动阶段经代理解析 DNS。
+    parsed.tun = { enable: false };
+    parsed.sniffer = { enable: false };
+    parsed.dns = {
+      enable: true,
+      ipv6: false,
+      'enhanced-mode': 'redir-host',
+      nameserver: ['223.5.5.5', '119.29.29.29'],
+      listen: '',
+    };
     writeFileSync(
       configPath,
       stringify(parsed, { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }),
@@ -656,13 +659,18 @@ async function runWithCore(
     );
 
     child = spawn(corePath, ['-f', configPath, '-d', home], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     activeChild = child;
     let stderr = '';
+    let stdout = '';
     child.stderr?.on('data', (d) => {
       stderr += String(d);
       if (stderr.length > 4000) stderr = stderr.slice(-4000);
+    });
+    child.stdout?.on('data', (d) => {
+      stdout += String(d);
+      if (stdout.length > 4000) stdout = stdout.slice(-4000);
     });
     let exited = false;
     child.once('exit', () => {
@@ -671,7 +679,7 @@ async function runWithCore(
 
     const ready = await waitForController(controllerPort, secret, 10000);
     if (!ready || exited) {
-      const error = stderr.trim() || '测速核心启动失败';
+      const error = [stderr.trim(), stdout.trim()].filter(Boolean).join('\n') || '测速核心启动失败';
       for (const c of chains) {
         ctx.onResult({
           name: c.name,
@@ -742,18 +750,8 @@ async function runWithCore(
     return { coreOk: false, error };
   } finally {
     if (activeChild === child) activeChild = null;
-    try {
-      child?.kill('SIGTERM');
-    } catch {
-      // ignore
-    }
-    setTimeout(() => {
-      try {
-        child?.kill('SIGKILL');
-      } catch {
-        // ignore
-      }
-    }, 1500);
+    // 等上一个核心真正退出后再允许下一次测试，避免连续测试时新核心启动失败。
+    await stopChildAndWait(child);
     if (home) {
       try {
         rmSync(home, { recursive: true, force: true });
@@ -762,6 +760,32 @@ async function runWithCore(
       }
     }
   }
+}
+
+async function stopChildAndWait(child: ChildProcess | null): Promise<void> {
+  if (!child || child.exitCode !== null) return;
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    child.once('exit', finish);
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // ignore
+      }
+      finish();
+    }, 2000);
+  });
 }
 
 // ===== 测试注入点 =====
