@@ -63,8 +63,10 @@ import {
   buildWarpEntryTestConfig,
   cancelChainTestJob,
   getChainTestJob,
+  mergeChainTestJob,
   readChainLabStatus,
   startChainTest,
+  type ChainTestJobPublic,
 } from '@/services/chain-lab.service';
 import {
   WARP_LAB_DEFAULT_ENDPOINTS,
@@ -1724,7 +1726,16 @@ export function createApp(deps: AppDeps): Hono {
       const job = startChainTest(config, {
         onFinish: async (finished) => {
           try {
-            await storage.put(CHAIN_LAB_LAST_TEST_KEY, JSON.stringify(finished));
+            let previous: ChainTestJobPublic | null = null;
+            try {
+              const raw = await storage.get(CHAIN_LAB_LAST_TEST_KEY);
+              if (raw) previous = JSON.parse(raw) as ChainTestJobPublic;
+            } catch {
+              previous = null;
+            }
+            // 单条测试时保留其它链的旧记录，避免服务端只剩最后一次结果。
+            const merged = mergeChainTestJob(previous, finished);
+            await storage.put(CHAIN_LAB_LAST_TEST_KEY, JSON.stringify(merged));
           } catch {
             // 持久化失败不影响任务结果
           }

@@ -451,6 +451,26 @@ export function startChainTest(
   return publicJob(job);
 }
 
+/** 单条测试时把新结果合并进旧结果，避免服务端只剩最后一次测试记录 */
+export function mergeChainTestJob(
+  previous: ChainTestJobPublic | null,
+  next: ChainTestJobPublic
+): ChainTestJobPublic {
+  const byName = new Map<string, ChainTestResult>();
+  for (const r of previous?.results || []) byName.set(r.name, r);
+  for (const r of next.results || []) byName.set(r.name, r);
+  const results = [...byName.values()];
+  return {
+    ...next,
+    results,
+    total: results.length,
+    processed: results.length,
+    alive: results.filter((r) => r.status === 'alive').length,
+    failed: results.filter((r) => r.status === 'failed').length,
+    unknown: results.filter((r) => r.status === 'unknown').length,
+  };
+}
+
 export function getChainTestJob(id: string): ChainTestJobPublic | null {
   const job = jobs.get(id);
   return job ? publicJob(job) : null;

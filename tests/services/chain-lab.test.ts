@@ -19,6 +19,7 @@ import {
   buildWarpEntryTestConfig,
   cancelChainTestJob,
   getChainTestJob,
+  mergeChainTestJob,
   readChainLabStatus,
   resetChainTestStateForTest,
   setChainTestRunnerForTest,
@@ -332,6 +333,34 @@ describe('链式测试任务', () => {
     expect(seenTimeout).toBe(15000);
     expect(done?.results[0]?.kind).toBe('warp');
     expect(done?.results[0]?.id).toBe('w1');
+  });
+
+  it('单条测试结果合并时保留其它链的旧记录', () => {
+    const base = {
+      id: 'j1', kind: 'chain' as const, state: 'success' as const,
+      total: 2, processed: 2, alive: 2, failed: 0, unknown: 0,
+      startedAt: 1, finishedAt: 2, error: null, warpName: 'W',
+      results: [
+        { name: 'A', countryShort: 'JP', status: 'alive' as const, latency: 10, error: null, attempts: 1 },
+        { name: 'B', countryShort: 'US', status: 'alive' as const, latency: 20, error: null, attempts: 1 },
+      ],
+    };
+    const next = {
+      ...base,
+      id: 'j2',
+      total: 1,
+      processed: 1,
+      alive: 0,
+      failed: 1,
+      results: [
+        { name: 'C', countryShort: 'RU', status: 'failed' as const, latency: null, error: 'timeout', attempts: 2 },
+      ],
+    };
+    const merged = mergeChainTestJob(base, next);
+    expect(merged.results.map((r) => r.name).sort()).toEqual(['A', 'B', 'C']);
+    expect(merged.total).toBe(3);
+    expect(merged.failed).toBe(1);
+    expect(merged.alive).toBe(2);
   });
 
   it('取消后状态为 cancelled', async () => {

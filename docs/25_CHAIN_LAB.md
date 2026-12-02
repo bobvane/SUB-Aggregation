@@ -138,6 +138,7 @@ rules:
 - 用 `/proxies/<name>/delay` 发起真实 HTTP 请求；
 - 并发 2，单次最多 20 个；
 - 结果分 `alive` / `failed` / `unknown`；
+- 单条链测试按节点名合并到 `chain_lab:last_test`，不会清空其它链的记录；
 - 出口测试结果会回写 `home_lab:nodes[*].tunnel`；
 - 结果分别写入 `chain_lab:last_entry_test`、`chain_lab:last_exit_test`、`chain_lab:last_test`。
 

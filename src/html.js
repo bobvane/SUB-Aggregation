@@ -7676,13 +7676,13 @@ async function loadChainLab() {
         if (d.lastConfig.warp?.id && chainLabState.warpNodes.some((n) => n.id === d.lastConfig.warp.id)) {
           chainPreferredWarpId = d.lastConfig.warp.id;
         }
-        chainShowLastTest = false;
       } else {
         chainLabPreview = null;
         chainHomeSelected = new Set();
       }
     }
-    if (!chainLabPreview) chainShowLastTest = true;
+    // 有 lastTest 就展示它；预览列表负责按名字匹配，不会显示已清理的旧节点。
+    chainShowLastTest = true;
     chainHomeSelected = new Set([...chainHomeSelected].filter((id) => homeIds.has(id)));
     renderChainLab();
   } catch (e) {
