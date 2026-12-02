@@ -53,6 +53,8 @@ export interface ChainLabChainMeta {
   name: string;
   homeId: string;
   countryShort: string;
+  /** 单条链可复制配置：WARP 入口 + 该链 OpenVPN */
+  yaml?: string;
 }
 
 export interface ChainLabCountry {
@@ -131,6 +133,15 @@ export function buildWarpEntryTestConfig(node: WarpLabNode): LabTestConfigInput 
   };
 }
 
+/** 测试全部 WARP 入口：用于下拉框显示每个入口的 ms 并排序 */
+export function buildWarpEntriesTestConfig(nodes: WarpLabNode[]): LabTestConfigInput {
+  return {
+    yaml: buildLabMihomoConfig(nodes.map(parseWarpProxy)),
+    warpName: 'WARP 入口',
+    chains: nodes.map((n) => ({ name: n.name, countryShort: 'WARP', id: n.id })),
+  };
+}
+
 /** 单测选中的家宽出口：只有 OpenVPN 节点，不带 WARP 入口 */
 export async function buildHomeExitTestConfig(
   kv: KVStorage,
@@ -188,7 +199,15 @@ export async function buildChainLabConfig(
     const proxy = entry.proxy;
     const name = String(proxy.name);
     proxies.push(proxy);
-    chains.push({ name, homeId: entry.id, countryShort: entry.countryShort });
+    chains.push({
+      name,
+      homeId: entry.id,
+      countryShort: entry.countryShort,
+      yaml: stringify(
+        { proxies: [warpProxy, proxy] },
+        { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }
+      ),
+    });
     counts.set(entry.countryShort, (counts.get(entry.countryShort) ?? 0) + 1);
   }
 
@@ -428,10 +447,11 @@ function randomId(): string {
 
 // ===== 真实执行：一个 mihomo 核心 + 链式代理 =====
 
-export const CHAIN_TEST_TIMEOUT_MS = 35000;
+/** 链式组合升级到 60 秒：WARP + OpenVPN 双层握手在部分网络会超过 35 秒 */
+export const CHAIN_TEST_TIMEOUT_MS = 60000;
 export const CHAIN_TEST_CONCURRENCY = 2;
 export const CHAIN_TEST_ATTEMPTS = 1;
-export const CHAIN_TEST_URL = 'https://www.gstatic.com/generate_204';
+export const CHAIN_TEST_URL = 'http://www.gstatic.com/generate_204';
 
 function resolveCorePath(): string | null {
   const candidates = [process.env.CORE_PATH, '/data/core/mihomo', '/app/core/mihomo'].filter(
@@ -558,6 +578,14 @@ async function runWithCore(
     parsed['external-controller'] = `127.0.0.1:${controllerPort}`;
     parsed.secret = secret;
     parsed['log-level'] = 'silent';
+    // 临时测速核心只需要代理定义：禁用 TUN / DNS 监听，避免与部署机
+    // 已有的 Clash/TUN 或 53 端口冲突。代理 delay 测试不依赖它们。
+    if (parsed.tun && typeof parsed.tun === 'object') {
+      (parsed.tun as Record<string, unknown>).enable = false;
+    }
+    if (parsed.dns && typeof parsed.dns === 'object') {
+      (parsed.dns as Record<string, unknown>).listen = '';
+    }
     writeFileSync(
       configPath,
       stringify(parsed, { indent: 2, lineWidth: 0, aliasDuplicateObjects: false }),

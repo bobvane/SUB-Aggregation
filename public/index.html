@@ -2869,7 +2869,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <label class="st-label" for="chainWarpSelect">WARP 入口</label>
         <select class="st-input" id="chainWarpSelect" onchange="onChainWarpChange()"></select>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-          <button type="button" class="btn btn-sm" id="chainEntryTestBtn" onclick="startChainEntryTest()">测试入口</button>
+          <button type="button" class="btn btn-sm" id="chainEntryTestBtn" onclick="startChainEntryTest()">测试全部入口</button>
           <span class="st-hint" id="chainEntryStatus">入口未测试。</span>
         </div>
         <p class="st-hint">入口只负责把链式流量送出去，最终出口国家由下面的家宽中继决定。</p>
@@ -2894,6 +2894,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <label class="warp-opt"><input type="checkbox" id="chainOnlyTcp" checked onchange="renderChainLab()"> 只显示 TCP 中继</label>
         <span class="st-hint" id="chainHomeFilterInfo"></span>
         <button type="button" class="btn btn-sm" id="chainExitTestBtn" onclick="startChainExitTest()">测试选中出口</button>
+        <button type="button" class="btn btn-sm" id="chainExitTestAllBtn" onclick="startChainExitTestAll()">测试全部出口</button>
       </div>
       <div class="table-scroll" style="max-height:420px;overflow:auto">
         <table class="nd-table">
@@ -2925,7 +2926,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div class="table-scroll" style="max-height:420px;overflow:auto">
         <table class="nd-table">
-          <thead><tr><th>名称</th><th>出口</th><th>状态</th><th>延迟</th><th>错误</th></tr></thead>
+          <thead><tr><th>名称</th><th>出口</th><th>状态</th><th>延迟</th><th>错误</th><th>操作</th></tr></thead>
           <tbody id="chainResultBody"></tbody>
         </table>
       </div>
@@ -7548,6 +7549,8 @@ let chainLabState = {
 let chainHomeFiltered = [];
 let chainHomeSelected = new Set();
 let chainTestJobId = null;
+let chainTestSingleName = null;
+let chainPreferredWarpId = null;
 let chainLabPreview = null;
 let chainShowLastTest = true;
 
@@ -7581,8 +7584,29 @@ function getChainHomeIds() {
   return [...chainHomeSelected];
 }
 
+function chainWarpLatencyMap() {
+  const map = new Map();
+  const job = chainLabState.lastEntryTest;
+  if (job && Array.isArray(job.results)) {
+    for (const r of job.results) map.set(r.name, r);
+  }
+  return map;
+}
+
+function sortedChainWarpNodes() {
+  const map = chainWarpLatencyMap();
+  const score = (n) => {
+    const r = map.get(n.name);
+    if (!r) return 1e12;
+    return r.status === 'alive' ? (r.latency ?? 1e9) : 1e12;
+  };
+  return [...(chainLabState.warpNodes || [])].sort(
+    (a, b) => score(a) - score(b) || String(a.name).localeCompare(String(b.name))
+  );
+}
+
 function renderChainLab() {
-  const warpNodes = chainLabState.warpNodes || [];
+  const warpNodes = sortedChainWarpNodes();
   const homeNodes = chainLabState.homeNodes || [];
   const avail = document.getElementById('chainLabAvailability');
   if (avail) {
@@ -7600,10 +7624,24 @@ function renderChainLab() {
   const warpSelect = document.getElementById('chainWarpSelect');
   if (warpSelect) {
     const prev = warpSelect.value;
+    const lat = chainWarpLatencyMap();
     warpSelect.innerHTML = warpNodes.length
-      ? warpNodes.map((n) => `<option value="${escHtml(n.id)}">${escHtml(n.name)} · ${String(n.transport).toUpperCase()} · ${escHtml(n.server)}:${n.port}</option>`).join('')
+      ? warpNodes.map((n) => {
+          const r = lat.get(n.name);
+          const extra = r
+            ? r.status === 'alive'
+              ? ` · ${r.latency != null ? r.latency + 'ms' : '存活'}`
+              : ' · 失败'
+            : '';
+          return `<option value="${escHtml(n.id)}">${escHtml(n.name)} · ${String(n.transport).toUpperCase()} · ${escHtml(n.server)}:${n.port}${extra}</option>`;
+        }).join('')
       : '<option value="">（还没有 WARP 节点）</option>';
-    warpSelect.value = warpNodes.some((n) => n.id === prev) ? prev : (warpNodes[0]?.id || '');
+    const preferred = chainPreferredWarpId && warpNodes.some((n) => n.id === chainPreferredWarpId)
+      ? chainPreferredWarpId
+      : null;
+    warpSelect.value = preferred
+      || (warpNodes.some((n) => n.id === prev) ? prev : (warpNodes[0]?.id || ''));
+    if (preferred) chainPreferredWarpId = null;
   }
   const warpSummary = document.getElementById('chainWarpSummary');
   const warp = getChainWarp();
@@ -7712,9 +7750,15 @@ function renderChainLab() {
   const testBtn = document.getElementById('chainTestBtn');
   if (testBtn) testBtn.disabled = !warp || count === 0 || count > maxTest || !!chainTestJobId;
   const entryBtn = document.getElementById('chainEntryTestBtn');
-  if (entryBtn) entryBtn.disabled = !warp || !!chainTestJobId;
+  if (entryBtn) entryBtn.disabled = (chainLabState.warpNodes || []).length === 0 || !!chainTestJobId;
   const exitBtn = document.getElementById('chainExitTestBtn');
   if (exitBtn) exitBtn.disabled = count === 0 || count > maxTest || !!chainTestJobId;
+  const exitAllBtn = document.getElementById('chainExitTestAllBtn');
+  if (exitAllBtn) {
+    exitAllBtn.disabled = chainHomeFiltered.length === 0
+      || chainHomeFiltered.length > maxTest
+      || !!chainTestJobId;
+  }
   const hint = document.getElementById('chainActionHint');
   if (hint) {
     hint.textContent = count > maxTest
@@ -7762,20 +7806,22 @@ function toggleChainHomeSelectAll(el) {
 function renderChainEntryStatus() {
   const el = document.getElementById('chainEntryStatus');
   if (!el) return;
-  const warp = getChainWarp();
-  if (!warp) { el.textContent = '入口未测试。'; return; }
   const job = chainLabState.lastEntryTest;
-  const result = job && Array.isArray(job.results)
-    ? job.results.find((r) => r.name === warp.name)
-    : null;
-  if (!result) { el.textContent = '入口未测试。'; return; }
-  if (result.status === 'alive') {
-    el.textContent = `入口存活 ${result.latency != null ? result.latency + ' ms' : ''}`;
-  } else if (result.status === 'failed') {
-    el.textContent = `入口失败：${result.error || '超时'}`;
-  } else {
-    el.textContent = `入口不确定：${result.error || '核心不可用'}`;
-  }
+  const results = job && Array.isArray(job.results) ? job.results : [];
+  if (results.length === 0) { el.textContent = '入口未测试。'; return; }
+  const alive = results.filter((r) => r.status === 'alive');
+  const best = alive
+    .map((r) => r.latency)
+    .filter((v) => typeof v === 'number')
+    .sort((a, b) => a - b)[0];
+  const warp = getChainWarp();
+  const current = warp ? results.find((r) => r.name === warp.name) : null;
+  const currentText = current
+    ? current.status === 'alive'
+      ? ` · 当前 ${current.latency != null ? current.latency + 'ms' : '存活'}`
+      : ` · 当前失败：${current.error || '超时'}`
+    : '';
+  el.textContent = `入口测试：${alive.length}/${results.length} 存活${best != null ? `，最快 ${best}ms` : ''}${currentText}`;
 }
 
 function chainTestStats(job) {
@@ -7805,6 +7851,37 @@ function renderChainLastTestNote() {
   const when = new Date(job.finishedAt).toLocaleString('zh-CN', { hour12: false });
   el.style.display = '';
   el.innerHTML = `上次测试：<b>${st.rate}%</b> 通过（存活 ${st.alive}/${st.total}） · 入口 <code>${escHtml(job.warpName || '—')}</code> · ${escHtml(when)}`;
+}
+
+async function testChainNode(name) {
+  const chain = (chainLabPreview?.chains || []).find((c) => c.name === name);
+  const warp = getChainWarp();
+  if (!chain || !chain.homeId || !warp) {
+    toast('请先生成链式配置，再测试单条链', 'error');
+    return;
+  }
+  chainTestSingleName = name;
+  await startChainLayerTest('chain', { warpId: warp.id, homeIds: [chain.homeId] });
+}
+
+function copyChainNode(name) {
+  const chain = (chainLabPreview?.chains || []).find((c) => c.name === name);
+  if (!chain?.yaml) {
+    toast('请重新生成链式配置后再复制', 'error');
+    return;
+  }
+  copyText(chain.yaml, '链式节点配置已复制（含 WARP 私钥与 OpenVPN 证书，请勿外泄）');
+}
+
+function deleteChainNode(name) {
+  const chain = (chainLabPreview?.chains || []).find((c) => c.name === name);
+  if (!chain) return;
+  if (!window.confirm(`从当前链式列表删除 ${name}？`)) return;
+  chainHomeSelected.delete(chain.homeId);
+  chainLabPreview.chains = chainLabPreview.chains.filter((c) => c.name !== name);
+  if (chainLabPreview.chains.length === 0) chainLabPreview = null;
+  renderChainLab();
+  toast('已从当前链式列表删除；重新生成配置后生效');
 }
 
 function renderChainResult(chains, results) {
@@ -7842,6 +7919,13 @@ function renderChainResult(chains, results) {
       <td>${status}</td>
       <td>${latency}</td>
       <td style="max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(r?.error || '')}">${escHtml(r?.error || '—')}</td>
+      <td>${c.homeId
+        ? `<div style="display:flex;gap:4px;flex-wrap:wrap">
+             <button type="button" class="btn btn-sm" onclick="testChainNode('${escHtml(c.name)}')">测试</button>
+             ${c.yaml ? `<button type="button" class="btn btn-sm" onclick="copyChainNode('${escHtml(c.name)}')">复制</button>` : ''}
+             <button type="button" class="btn btn-sm" onclick="deleteChainNode('${escHtml(c.name)}')">删除</button>
+           </div>`
+        : '<span style="color:var(--muted)">重新生成后可操作</span>'}</td>
     </tr>`;
   }).join('');
 }
@@ -7930,9 +8014,11 @@ function applyChainExitResults(job) {
 }
 
 async function startChainEntryTest() {
-  const warp = getChainWarp();
-  if (!warp) { toast('请先选择 WARP 入口', 'error'); return; }
-  await startChainLayerTest('warp', { warpId: warp.id });
+  if ((chainLabState.warpNodes || []).length === 0) {
+    toast('还没有 WARP 节点，请先在 WARP 实验生成', 'error');
+    return;
+  }
+  await startChainLayerTest('warp', {});
 }
 
 async function startChainExitTest(ids) {
@@ -7943,6 +8029,14 @@ async function startChainExitTest(ids) {
   await startChainLayerTest('home', { homeIds });
 }
 
+async function startChainExitTestAll() {
+  const homeIds = (chainHomeFiltered || []).map((n) => n.id);
+  if (homeIds.length === 0) { toast('当前筛选没有家宽出口', 'error'); return; }
+  const max = Number(chainLabState.defaults?.maxTest) || 20;
+  if (homeIds.length > max) { toast(`当前筛选有 ${homeIds.length} 个，一次最多测试 ${max} 个，请先筛选`, 'error'); return; }
+  await startChainLayerTest('home', { homeIds });
+}
+
 async function startChainLabTest() {
   const warp = getChainWarp();
   const homeIds = getChainHomeIds();
@@ -7950,13 +8044,14 @@ async function startChainLabTest() {
   if (homeIds.length === 0) { toast('请先勾选家宽出口', 'error'); return; }
   const max = Number(chainLabState.defaults?.maxTest) || 20;
   if (homeIds.length > max) { toast(`一次最多测试 ${max} 条链`, 'error'); return; }
+  chainTestSingleName = null;
   await startChainLayerTest('chain', { warpId: warp.id, homeIds });
 }
 
 async function startChainLayerTest(kind, body) {
   if (chainTestJobId) { toast('已有实验测试在运行', 'error'); return; }
   const endpoint = kind === 'warp'
-    ? '/chain-lab/test-entry'
+    ? '/chain-lab/test-entries'
     : kind === 'home'
       ? '/chain-lab/test-exits'
       : '/chain-lab/test';
@@ -8002,12 +8097,19 @@ async function pollChainLabTest(jobId, kind) {
     if (job.state !== 'running') {
       if (kind === 'warp') {
         chainLabState.lastEntryTest = job;
+        const fastest = sortedChainWarpNodes()[0];
+        if (fastest) chainPreferredWarpId = fastest.id;
       } else if (kind === 'home') {
         chainLabState.lastExitTest = job;
         applyChainExitResults(job);
       } else {
         chainLabState.lastTest = job;
-        chainLabPreview = { chains: job.results.map((r) => ({ name: r.name, countryShort: r.countryShort })) };
+        // 全量测试时保留已生成列表里的 homeId/yaml，否则单条测试/复制按钮会消失。
+        if (!chainTestSingleName && (!chainLabPreview || !Array.isArray(chainLabPreview.chains) || chainLabPreview.chains.length === 0)) {
+          chainLabPreview = {
+            chains: job.results.map((r) => ({ name: r.name, countryShort: r.countryShort })),
+          };
+        }
         chainShowLastTest = true;
       }
       renderChainLab();
@@ -8025,7 +8127,8 @@ async function pollChainLabTest(jobId, kind) {
     await warpSleep(1000);
   }
   chainTestJobId = null;
-  for (const id of ['chainTestBtn', 'chainEntryTestBtn', 'chainExitTestBtn']) {
+  chainTestSingleName = null;
+  for (const id of ['chainTestBtn', 'chainEntryTestBtn', 'chainExitTestBtn', 'chainExitTestAllBtn']) {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = false;
   }

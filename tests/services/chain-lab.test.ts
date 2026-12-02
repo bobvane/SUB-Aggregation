@@ -13,6 +13,7 @@ import {
   CHAIN_LAB_LAST_TEST_KEY,
   buildChainLabConfig,
   buildHomeExitTestConfig,
+  buildWarpEntriesTestConfig,
   buildWarpEntryTestConfig,
   cancelChainTestJob,
   getChainTestJob,
@@ -136,6 +137,9 @@ describe('链式配置生成', () => {
     expect(result.yaml).toContain('name: Chain-JP-1.2.3.4-443');
     expect(result.yaml).toContain('name: Chain-US-5.6.7.8-443');
     expect(result.yaml).toContain('GEOSITE,youtube,YouTube');
+    expect(result.chains[0].yaml).toContain('type: masque');
+    expect(result.chains[0].yaml).toContain('type: openvpn');
+    expect(result.chains[0].yaml).toContain(`dialer-proxy: ${warpNode.name}`);
     expect(result.yaml).toContain('name: 漏网之鱼');
     expect(result.yaml).toContain('name: GLOBAL');
     expect(result.yaml).toContain('name: 自动选择');
@@ -179,6 +183,15 @@ describe('链式配置生成', () => {
     expect(config.chains[0].id).toBe(warpNode.id);
     expect(config.yaml).toContain('type: masque');
     expect(config.yaml).not.toContain('type: openvpn');
+  });
+
+  it('全部入口测试配置包含所有 WARP 节点', async () => {
+    const storage = makeStorage();
+    const { warpNode } = await seed(storage);
+    const config = buildWarpEntriesTestConfig([warpNode]);
+    expect(config.chains).toHaveLength(1);
+    expect(config.chains[0].id).toBe(warpNode.id);
+    expect(config.yaml).toContain('type: masque');
   });
 
   it('出口测试配置只包含选中的家宽 OpenVPN 节点', async () => {

@@ -58,6 +58,7 @@ import {
   CHAIN_LAB_LAST_TEST_KEY,
   buildChainLabConfig,
   buildHomeExitTestConfig,
+  buildWarpEntriesTestConfig,
   buildWarpEntryTestConfig,
   cancelChainTestJob,
   getChainTestJob,
@@ -1577,6 +1578,37 @@ export function createApp(deps: AppDeps): Hono {
     } catch (e) {
       return c.json(
         { success: false, error: { code: 'CHAIN_LAB_CONFIG_FAILED', message: (e as Error).message } },
+        400
+      );
+    }
+  });
+
+  // 测试全部 WARP 入口（下拉框显示每个入口的 ms 并排序）
+  app.post('/api/chain-lab/test-entries', requireAuth(auth), async (c) => {
+    try {
+      const warpNodes = await readWarpLabNodes(storage);
+      if (warpNodes.length === 0) throw new Error('还没有 WARP 节点，请先在 WARP 实验生成');
+      if (warpNodes.length > 20) {
+        throw new Error('WARP 入口超过 20 个，请先减少节点再测试');
+      }
+      const config = buildWarpEntriesTestConfig(warpNodes);
+      const job = startChainTest(
+        config,
+        {
+          onFinish: async (finished) => {
+            try {
+              await storage.put(CHAIN_LAB_LAST_ENTRY_KEY, JSON.stringify(finished));
+            } catch {
+              // 持久化失败不影响任务结果
+            }
+          },
+        },
+        { kind: 'warp', timeoutMs: 15000 }
+      );
+      return c.json({ success: true, data: { jobId: job.id, total: job.total } });
+    } catch (e) {
+      return c.json(
+        { success: false, error: { code: 'CHAIN_LAB_ENTRIES_FAILED', message: (e as Error).message } },
         400
       );
     }

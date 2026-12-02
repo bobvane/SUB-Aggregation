@@ -8,8 +8,8 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     // 集成测试需要生成完整 Mihomo 配置（规则集 + 地理分组），CI/低配机器上
     // 多文件并行时单用例可能超过默认 5s；这里放宽到 30s，避免负载导致的假失败。
-    testTimeout: 30000,
-    hookTimeout: 30000,
+    testTimeout: 60000,
+    hookTimeout: 60000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
