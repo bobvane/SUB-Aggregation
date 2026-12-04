@@ -69,6 +69,12 @@ export function nodeToMihomoProxy(node: Node): Record<string, unknown> {
     case 'vmess':
       base.uuid = node.uuid;
       base.alterId = 0;
+      // Clash Mi 的配置校验强制要求 vmess.cipher；缺省必须写 auto。
+      {
+        const rawCipher = node.metadata?.tags?.[0];
+        const allowed = new Set(['auto', 'aes-128-gcm', 'chacha20-poly1305', 'none', 'zero']);
+        base.cipher = rawCipher && allowed.has(rawCipher) ? rawCipher : 'auto';
+      }
       if (node.tls) base.tls = true;
       if (node.transport?.type === 'ws') {
         base.network = 'ws';

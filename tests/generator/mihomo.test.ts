@@ -99,8 +99,26 @@ describe('nodeToMihomoProxy', () => {
       })
     );
     expect(proxy.type).toBe('vmess');
+    expect(proxy.cipher).toBe('auto');
     expect(proxy.network).toBe('ws');
     expect((proxy['ws-opts'] as Record<string, unknown>).path).toBe('/ws');
+  });
+
+  it('vmess cipher 来自 scy/tags，非法值回落 auto', () => {
+    const fromTag = nodeToMihomoProxy(
+      makeNode({
+        protocol: 'vmess',
+        metadata: { source: 'test', originalName: 'V', tags: ['aes-128-gcm'] },
+      })
+    );
+    expect(fromTag.cipher).toBe('aes-128-gcm');
+    const invalid = nodeToMihomoProxy(
+      makeNode({
+        protocol: 'vmess',
+        metadata: { source: 'test', originalName: 'V', tags: ['bad-cipher'] },
+      })
+    );
+    expect(invalid.cipher).toBe('auto');
   });
 
   it('should convert trojan node', async () => {

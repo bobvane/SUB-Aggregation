@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.52.9 — 2026-12-04
+
+修复链式节点删除后仍显示、以及 VMess 输出缺 `cipher` 导致 Clash Mi 拒绝导入。
+
+- 删除链式节点时同步裁剪 `lastTest` 中对应的结果；删除最后一条时清空本地 `lastTest`。
+- `/api/chain-lab/config/clear` 同时删除 `chain_lab:last_test`，避免前端在 `lastConfig` 为空时回退到旧测试记录、把已删除节点重新显示出来。
+- 删除操作增加并发保护，连续快速点击不会产生多个配置重建请求互相覆盖。
+- 保留删除后剩余节点的测试状态；删除最后一条后列表与测试记录一起清空。
+- Mihomo 输出的 VMess 节点补上 `cipher`：优先使用源 `scy`/tags 中的合法值，否则默认 `auto`；修复 Clash Mi 报 `has unset fields: cipher`。
+
 ## v2.52.8 — 2026-12-02
 
 修复链式节点单条测试后其它记录被清空。

@@ -7563,6 +7563,7 @@ let chainHomeFiltered = [];
 let chainHomeSelected = new Set();
 let chainTestJobId = null;
 let chainTestSingleName = null;
+let chainDeleteBusy = false;
 let chainPreferredWarpId = null;
 let chainLabPreview = null;
 let chainShowLastTest = true;
@@ -7983,47 +7984,78 @@ function copyChainNode(name) {
   copyText(chain.yaml, '链式节点配置已复制（含 WARP 私钥与 OpenVPN 证书，请勿外泄）');
 }
 
+function pruneChainLastTest(allowedNames) {
+  const job = chainLabState.lastTest;
+  if (!job || !Array.isArray(job.results)) return;
+  const results = job.results.filter((r) => allowedNames.has(r.name));
+  chainLabState.lastTest = results.length
+    ? {
+        ...job,
+        results,
+        total: results.length,
+        processed: results.length,
+        alive: results.filter((r) => r.status === 'alive').length,
+        failed: results.filter((r) => r.status === 'failed').length,
+        unknown: results.filter((r) => r.status === 'unknown').length,
+      }
+    : null;
+}
+
 async function deleteChainNode(name) {
+  if (chainDeleteBusy) return;
   const chain = (chainLabPreview?.chains || []).find((c) => c.name === name);
   if (!chain) {
     toast('请先点「生成链式配置」列出节点后再删除', 'error');
     return;
   }
   if (!window.confirm(`从当前链式列表删除 ${name}？`)) return;
-  chainHomeSelected.delete(chain.homeId);
-  const remaining = chainLabPreview.chains.filter((c) => c.name !== name);
-  if (remaining.length === 0) {
-    chainLabPreview = null;
-    try {
-      await api('/chain-lab/config/clear', { method: 'POST' });
-    } catch {
-      // 清空失败不影响本地列表
-    }
-    renderChainLab();
-    toast('已删除最后一条链');
-    return;
-  }
-  const warp = getChainWarp();
-  const homeIds = getChainHomeIds();
-  if (!warp || homeIds.length === 0) {
-    chainLabPreview = null;
-    renderChainLab();
-    toast('已删除；当前没有剩余出口');
-    return;
-  }
+  chainDeleteBusy = true;
   try {
+    chainHomeSelected.delete(chain.homeId);
+    const remaining = chainLabPreview.chains.filter((c) => c.name !== name);
+    pruneChainLastTest(new Set(remaining.map((c) => c.name)));
+    if (remaining.length === 0) {
+      chainLabPreview = null;
+      chainLabState.lastTest = null;
+      chainShowLastTest = false;
+      try {
+        await api('/chain-lab/config/clear', { method: 'POST' });
+      } catch {
+        // 清空失败不影响本地列表
+      }
+      renderChainLab();
+      toast('已删除最后一条链');
+      return;
+    }
+    const warp = getChainWarp();
+    const homeIds = getChainHomeIds();
+    if (!warp || homeIds.length === 0) {
+      chainLabPreview = null;
+      chainLabState.lastTest = null;
+      chainShowLastTest = false;
+      try {
+        await api('/chain-lab/config/clear', { method: 'POST' });
+      } catch {
+        // ignore
+      }
+      renderChainLab();
+      toast('已删除；当前没有剩余出口');
+      return;
+    }
     const res = await api('/chain-lab/config', {
       method: 'POST',
       body: JSON.stringify({ warpId: warp.id, homeIds }),
       timeout: 120000,
     });
     chainLabPreview = (res && res.data) || null;
-    chainShowLastTest = false;
+    chainShowLastTest = true;
     renderChainLab();
     toast('已删除并更新链式节点列表');
   } catch (e) {
     toast('删除后更新列表失败：' + ((e && e.message) || '未知错误'), 'error');
     renderChainLab();
+  } finally {
+    chainDeleteBusy = false;
   }
 }
 

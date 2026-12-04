@@ -80,6 +80,7 @@
    - 测试只测这一条 WARP → OpenVPN 链；
    - 复制输出该链的 WARP 入口 + OpenVPN 节点 YAML；
    - 删除会从当前列表与勾选中移除，并重新生成/持久化列表；
+   - 删除最后一条时同时清空 `lastTest` 与 `lastConfig`，避免旧测试记录把节点重新显示出来；
    - 列表持久化在 `chain_lab:last_config`，刷新页面后按钮仍然可用。
 
 ## 5. 生成配置结构

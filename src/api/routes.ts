@@ -1601,6 +1601,9 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/chain-lab/config/clear', requireAuth(auth), async (c) => {
     try {
       await storage.delete(CHAIN_LAB_LAST_CONFIG_KEY);
+      // 没有链式节点时，旧的链式测试记录也没有意义；一并清掉，
+      // 避免前端回退到 lastTest.results 又把已删除节点显示出来。
+      await storage.delete(CHAIN_LAB_LAST_TEST_KEY);
     } catch {
       // 忽略：键不存在
     }
