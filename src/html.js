@@ -1901,6 +1901,9 @@ tbody tr:hover { background: var(--surface2); }
 .st-sec-head p { margin: 2px 0 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
 
 .st-stack { display: flex; flex-direction: column; gap: 20px; }
+/* 账号安全：两个功能并排，减少纵向滚动 */
+.st-account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+@media (max-width: 980px) { .st-account-grid { grid-template-columns: 1fr; } }
 #stPane-general .st-stack, #stPane-proxy .st-stack { gap: 28px; }
 
 .st-field { display: flex; flex-direction: column; gap: 6px; }
@@ -2072,6 +2075,15 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 .st-user-cap { font-size: 12px; color: var(--muted); }
 .st-user-name { font-size: 16px; font-weight: 600; color: var(--accent); }
 .st-user-badge { margin-left: auto; }
+
+/* 账号安全：紧凑排版 */
+.st-account-grid .st-section { padding: 20px; }
+.st-account-grid .st-stack { gap: 14px; }
+.st-account-grid .st-user-row { padding: 12px; }
+.st-account-grid .st-user-avatar { width: 40px; height: 40px; border-radius: 14px; font-size: 16px; }
+.st-account-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.st-account-fields .st-field { min-width: 0; }
+@media (max-width: 520px) { .st-account-fields { grid-template-columns: 1fr; } }
 
 /* —— 密码强度 —— */
 .st-strength { display: flex; align-items: center; gap: 12px; padding-top: 8px; }
@@ -3016,7 +3028,6 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             </div>
           </div>
         </div>
-        </div>
 
         <div class="card st-section">
           <div class="st-sec-head">
@@ -3104,6 +3115,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
       <!-- ============ 账号安全 ============ -->
       <div class="st-pane" id="stPane-account" hidden>
+        <div class="st-account-grid">
         <div class="card st-section">
           <div class="st-sec-head">
             <span class="st-sec-ico"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="4"/><path d="M10 15H6a4 4 0 0 0-4 4v2"/><circle cx="18" cy="18" r="3"/><path d="m19.5 14.5.4.9"/><path d="m19.5 21.5.4-.9"/></svg></span>
@@ -3118,14 +3130,16 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
               </div>
               <span class="badge badge-ok st-user-badge"><i class="badge-dot"></i>会话 7 天有效</span>
             </div>
-            <div class="st-field">
-              <label class="st-label" for="settingNewUsername">新用户名</label>
-              <input class="st-input" id="settingNewUsername" placeholder="新用户名" autocomplete="off">
-              <p class="st-hint">2–32 位字母、数字、下划线或短横线</p>
-            </div>
-            <div class="st-field">
-              <label class="st-label" for="settingUsernamePassword">当前密码（确认）</label>
-              <input class="st-input" type="password" id="settingUsernamePassword" autocomplete="current-password">
+            <div class="st-account-fields">
+              <div class="st-field">
+                <label class="st-label" for="settingNewUsername">新用户名</label>
+                <input class="st-input" id="settingNewUsername" placeholder="新用户名" autocomplete="off">
+                <p class="st-hint">2–32 位字母、数字、下划线或短横线</p>
+              </div>
+              <div class="st-field">
+                <label class="st-label" for="settingUsernamePassword">当前密码（确认）</label>
+                <input class="st-input" type="password" id="settingUsernamePassword" autocomplete="current-password">
+              </div>
             </div>
             <div>
               <button class="btn btn-primary st-save-btn" onclick="changeUsername()"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span>修改用户名</span></button>
@@ -3139,16 +3153,18 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             <div><h3>修改密码</h3><p>修改成功后需要重新登录</p></div>
           </div>
           <div class="st-stack">
-            <div class="st-field">
-              <label class="st-label" for="settingOldPassword">旧密码</label>
-              <input class="st-input" type="password" id="settingOldPassword" autocomplete="current-password">
-            </div>
-            <div class="st-field">
-              <label class="st-label" for="settingNewPassword">新密码（至少 6 位）</label>
-              <input class="st-input" type="password" id="settingNewPassword" autocomplete="new-password" oninput="updatePasswordStrength()">
-              <div class="st-strength" id="pwdStrengthRow" hidden>
-                <div class="st-strength-bars" id="pwdStrengthBars"><span></span><span></span><span></span><span></span></div>
-                <span class="st-strength-label" id="pwdStrengthLabel"></span>
+            <div class="st-account-fields">
+              <div class="st-field">
+                <label class="st-label" for="settingOldPassword">旧密码</label>
+                <input class="st-input" type="password" id="settingOldPassword" autocomplete="current-password">
+              </div>
+              <div class="st-field">
+                <label class="st-label" for="settingNewPassword">新密码（至少 6 位）</label>
+                <input class="st-input" type="password" id="settingNewPassword" autocomplete="new-password" oninput="updatePasswordStrength()">
+                <div class="st-strength" id="pwdStrengthRow" hidden>
+                  <div class="st-strength-bars" id="pwdStrengthBars"><span></span><span></span><span></span><span></span></div>
+                  <span class="st-strength-label" id="pwdStrengthLabel"></span>
+                </div>
               </div>
             </div>
             <div class="st-field">
@@ -3161,8 +3177,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             </div>
           </div>
         </div>
+        </div>
       </div>
     </div>
+  </div>
   </div>
   </div><!-- /app-shell -->
   <footer class="app-foot">SUB-Aggregation v<span id="footVersion">-</span> · MIT · by Bob Vane</footer>
