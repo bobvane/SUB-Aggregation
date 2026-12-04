@@ -252,6 +252,20 @@ describe('generateMihomoConfig', () => {
     }
   });
 
+  it('同类策略组候选顺序统一：节点选择 → 手动切换 → 自动选择', async () => {
+    const groups = await generateProxyGroups(
+      [makeNode({ name: 'JP-01' }), makeNode({ id: 'n2', name: 'US-01', server: 'us.example.com' })],
+      [],
+      RULE_GROUPS
+    );
+    for (const name of ['国外媒体', 'Google服务', '漏网之鱼']) {
+      const proxies = groups.find(g => g.name === name)?.proxies as string[] | undefined;
+      expect(proxies?.slice(0, 3), name).toEqual(['节点选择', '手动切换', '自动选择']);
+    }
+    const nodeSelect = groups.find(g => g.name === '节点选择')?.proxies as string[] | undefined;
+    expect(nodeSelect?.slice(0, 2)).toEqual(['自动选择', '手动切换']);
+  });
+
   it('should generate single node config', async () => {
     const yaml = await generateMihomoConfig([makeNode()]);
     // v2.13.0：按用户指令恢复必要头部（port/socks-port/allow-lan/mode/log-level），与硬编码规则集一起构成 Mihomo 完整可运行配置

@@ -502,6 +502,16 @@ export async function generateProxyGroups(
   const geoChoices = geoGroups.flatMap(g =>
     lbRegionNames.has(g.name) ? [g.name, `${g.name}-负载均衡`] : [g.name]
   );
+  /**
+   * 业务/媒体/兜底组的统一候选顺序（v2.53.0）：
+   *   节点选择 → 手动切换 → 自动选择 → 地区组 → DIRECT
+   * 所有同类组保持同一顺序，避免 AI/Google/加密货币各自不同。
+   * 「节点选择」自身不能引用自己，所以使用 noSelf=true。
+   */
+  const choiceProxies = (geo: string[], noSelf = false): string[] =>
+    noSelf
+      ? ['自动选择', '手动切换', ...geo, 'DIRECT']
+      : ['节点选择', '手动切换', '自动选择', ...geo, 'DIRECT'];
   const groups: Record<string, unknown>[] = [];
 
   // 2. 节点选择（手动选地区/节点方案，默认自动选择）
@@ -510,7 +520,7 @@ export async function generateProxyGroups(
     type: 'select',
     icon: 'https://raw.githubusercontent.com/Orz-3/mini/master/Color/Static.png',
     'default-selected': '自动选择',
-    proxies: ['自动选择', ...geoChoices, '手动切换', 'DIRECT'],
+    proxies: choiceProxies(geoChoices, true),
   });
 
   // 3. 手动切换（select：具体节点扁平列表，逐节点选）
@@ -550,7 +560,7 @@ export async function generateProxyGroups(
     type: 'select',
     icon: 'https://raw.githubusercontent.com/Orz-3/mini/master/Color/Streaming.png',
     'default-selected': '自动选择',
-    proxies: ['自动选择', '节点选择', ...geoChoices, '手动切换', 'DIRECT'],
+    proxies: choiceProxies(geoChoices),
   });
 
   // 5b. Google服务（v2.15.0 建组，v2.31.3 用户拍板：default-selected 改手动切换，跟 AI 平台一致）——固化策略组
@@ -559,7 +569,7 @@ export async function generateProxyGroups(
     type: 'select',
     icon: 'https://raw.githubusercontent.com/Orz-3/mini/master/Color/Google.png',
     'default-selected': '手动切换',
-    proxies: ['自动选择', '节点选择', ...geoChoices, '手动切换', 'DIRECT'],
+    proxies: choiceProxies(geoChoices),
   });
 
   // 6. 广告拦截（默认 REJECT）——固化策略组，只保留 REJECT 和 DIRECT（用户 2026-08-30 拍板）
@@ -611,16 +621,16 @@ export async function generateProxyGroups(
     if (!g || !hasSelected(key) || disabledGroupKeys.has(key)) continue;
     ruleClassGroupNames.push(g.name);
 
-    let proxies: string[] = ['节点选择', '手动切换', '自动选择', ...geoChoices, 'DIRECT'];
+    let proxies: string[] = choiceProxies(geoChoices);
 
     if (key === 'ai') {
       const banned = ['香港', '澳门', '台湾'];
       const allowed = geoChoices.filter(n => !banned.some(b => n.includes(b)));
-      proxies = ['节点选择', '手动切换', ...allowed, 'DIRECT'];
+      proxies = choiceProxies(allowed);
     }
 
     if (key === 'crypto') {
-      proxies = ['节点选择', '手动切换', ...geoChoices, 'DIRECT'];
+      proxies = choiceProxies(geoChoices);
     }
 
     groups.push({ 
@@ -640,7 +650,7 @@ export async function generateProxyGroups(
     type: 'select',
     icon: 'https://raw.githubusercontent.com/Orz-3/mini/master/Color/Global.png',
     'default-selected': '自动选择',
-    proxies: ['节点选择', '手动切换', '自动选择', ...geoChoices, 'DIRECT'],
+    proxies: choiceProxies(geoChoices),
   });
 
   // 10. GLOBAL（默认自动选择；无 url，不需要测速 —— 用户 2026-09-02 拍板）
