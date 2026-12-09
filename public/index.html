@@ -4203,9 +4203,31 @@ let disabledGroupKeys = new Set();
 let customSelected = new Set();
 let ruleExpanded = {};
 
+// 折叠状态存本地（与主题、提示条、列表偏好同一做法）：刷新后保持用户上次的展开/折叠
+const RULE_EXPANDED_KEY = 'sub-aggregation-rule-expanded';
+// 首次使用（从没点过折叠）时的默认展开组
+const RULE_EXPANDED_DEFAULTS = { ai: true, media: true };
+
+function readRuleExpandedPrefs() {
+  try {
+    const raw = localStorage.getItem(RULE_EXPANDED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) if (typeof v === 'boolean') out[k] = v;
+    return out;
+  } catch { return null; }
+}
+
+function saveRuleExpandedPrefs() {
+  try { localStorage.setItem(RULE_EXPANDED_KEY, JSON.stringify(ruleExpanded)); } catch { /* 隐私模式：仅当前会话生效 */ }
+}
+
 function initRuleState() {
-  // 默认展开「AI 平台」「国外媒体」两组，与样板初始态一致
-  ruleExpanded = { ai: true, media: true };
+  // 优先恢复上次的折叠状态；没有记录时使用默认展开组（AI 平台、国外媒体）
+  const saved = readRuleExpandedPrefs() || RULE_EXPANDED_DEFAULTS;
+  ruleExpanded = { ...saved };
   customSelected = new Set();
   RULE_GROUPS.forEach(g => { if (!(g.key in ruleExpanded)) ruleExpanded[g.key] = false; });
 }
@@ -4286,8 +4308,11 @@ function toggleRuleGroupSwitch(gi) {
 }
 
 function toggleRuleGroup(gi) {
-  ruleExpanded[RULE_GROUPS[gi].key] = !ruleExpanded[RULE_GROUPS[gi].key];
+  const g = RULE_GROUPS[gi];
+  if (!g) return;
+  ruleExpanded[g.key] = !ruleExpanded[g.key];
   renderRulesTree();
+  saveRuleExpandedPrefs();
 }
 
 
@@ -4389,6 +4414,7 @@ function renderPresetBar() {
 function resetRulesExpanded() {
   RULE_GROUPS.forEach(g => { ruleExpanded[g.key] = true; });
   renderRulesTree();
+  saveRuleExpandedPrefs();
 }
 
 function loadRules() {
