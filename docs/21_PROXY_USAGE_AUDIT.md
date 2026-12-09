@@ -76,7 +76,7 @@
 | `README.md:160-161` | 「节点掉进其他组 → 配代理、不要删 `NODE_USE_ENV_PROXY=1`」 | 把代理描述成运行前提 |
 | `docs/DEPLOYMENT.md:7,14-16` | 部署环境需要代理时配置 | 未说明哪些请求会走代理 |
 | `docs/ARCHITECTURE.md:43` | 说明 `NODE_USE_ENV_PROXY=1` | 同上 |
-| `src/api/routes.ts:921-960` | `/api/settings` 仅支持 `app_name`、`sub_update_interval`、`node_drop_latency_ms` | **没有任何代理设置项** |
+| `src/api/routes.ts:1794+` | `/api/settings` 支持 `app_name`、订阅更新（白天/夜间双间隔）、核心延迟/测试 URL、网络代理设置 | 代理设置项已存在 |
 
 ### 1.3 代理设置的实际语义
 
@@ -99,7 +99,7 @@
 
 | # | 用途 | 代码位置 | 外部目标 | 触发时机 | 超时 / 限制 | 现状走代理？ | 结论 |
 |---|------|----------|----------|----------|-------------|:---:|------|
-| 1 | **订阅抓取** | `src/engine/fetcher.ts:149-157`（`fetchWithTimeout`）、`:178`（`fetchSubscription`）；调用方 `src/services/subscription.service.ts:222-226` | 用户填写的订阅 URL（http/https） | 手动更新、自动更新（默认 24h）、失败重试 | 10s；5 MB；最多 3 次重定向；手动跟随并逐跳 SSRF 复检 | ✅ 是 | **可配，默认直连** |
+| 1 | **订阅抓取** | `src/engine/fetcher.ts:149-157`（`fetchWithTimeout`）、`:178`（`fetchSubscription`）；调用方 `src/services/subscription.service.ts:222-226` | 用户填写的订阅 URL（http/https） | 手动更新、自动更新（默认白天 2h / 夜间 6h）、失败重试 | 10s；5 MB；最多 3 次重定向；手动跟随并逐跳 SSRF 复检 | ✅ 是 | **可配，默认直连** |
 | 2 | **升级检测** | `src/api/routes.ts:113-177` | `https://github.com/bobvane/SUB-Aggregation/releases.atom` | 打开/刷新页面 | ❌ **无超时** | ✅ 是 | **可配，默认直连；必须补超时** |
 | 3 | **规则目录同步** | `src/app.ts:36-50`（`createCatalogFetcher`）、`src/services/catalog-sync.service.ts:28,68-91` | `https://api.github.com/repos/MetaCubeX/meta-rules-dat/git/trees/...` × 3 次 | 每月 1 日 03:00 UTC、手动刷新 | ❌ **无超时**；可带 `GITHUB_TOKEN` | ✅ 是 | **可配，低优先级** |
 | 4 | 目录同步的默认回退 fetcher | `src/api/routes.ts:81` | 同上 | 仅当调用方未注入 `catalogSync`（测试/旧路径） | 无 | ✅ 是 | 代码清理，非独立功能 |

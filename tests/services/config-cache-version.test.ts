@@ -54,4 +54,21 @@ describe('配置快照缓存 × App 版本', () => {
     await cache.incrementVersion();
     expect(await cache.getCachedConfig('mihomo')).toBeNull();
   });
+
+  it('v2.53.2：快照写入带 TTL，历史版本不会无限堆积', async () => {
+    const kv = new MemoryKvAdapter();
+    const originalPut = kv.put.bind(kv);
+    const puts: Array<{ key: string; options?: { expirationTtl?: number } }> = [];
+    kv.put = async (key, value, options) => {
+      puts.push({ key, options });
+      return originalPut(key, value, options);
+    };
+
+    const cache = createSnapshotCache(kv, '2.53.2');
+    await cache.setCachedConfig('mihomo', 'x', await cache.getVersion());
+
+    const snapshotPut = puts.find((p) => p.key.startsWith('config:snap:mihomo:'));
+    expect(snapshotPut).toBeDefined();
+    expect(snapshotPut?.options?.expirationTtl).toBeGreaterThan(0);
+  });
 });

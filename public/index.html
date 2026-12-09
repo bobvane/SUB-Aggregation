@@ -1993,6 +1993,26 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
   border-radius: 4px; accent-color: var(--accent); cursor: pointer;
 }
 
+/* —— 订阅自动更新：白天/夜间双间隔 —— */
+.st-subupdate-grid {
+  /* 下拉选项很短，限制宽度，避免在窄栏里被拉成超宽输入框 */
+  max-width: 440px;
+  display: grid;
+  grid-template-columns: auto minmax(80px, 1fr) auto minmax(80px, 1fr);
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 10px;
+}
+.st-subupdate-grid .st-input { min-width: 0; }
+.st-subupdate-label { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.st-subupdate-tz { grid-column: 2 / span 3; }
+/* 固定在 440px 网格内，跳过第一格标签列，与右侧下拉左对齐 */
+.st-subupdate-span { grid-column: 2 / span 3; }
+@media (max-width: 560px) {
+  .st-subupdate-grid { grid-template-columns: auto minmax(0, 1fr); }
+  .st-subupdate-tz, .st-subupdate-span { grid-column: 2; }
+}
+
 /* —— 输出国家组弹窗 —— */
 .country-group-showall {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -2983,12 +3003,32 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             </div>
 
             <div class="st-field">
-              <label class="st-label" for="settingSubUpdateInterval">订阅自动更新间隔</label>
-              <div class="st-slider-row">
-                <input type="range" id="settingSubUpdateInterval" min="0" max="24" step="1" value="24">
-                <div class="st-slider-val" id="settingSubUpdateIntervalVal">24 小时</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+                <label class="st-label" for="settingSubUpdateEnabled" style="margin:0">订阅自动更新</label>
+                <label class="st-check-row" style="padding-top:0;gap:8px">
+                  <input type="checkbox" id="settingSubUpdateEnabled" checked> 启用
+                </label>
               </div>
-              <p class="st-hint">每隔设定的小时数自动拉取全部订阅（按整点判断，实际误差不超过 1 小时）。0 = 不自动更新，默认 24。</p>
+              <div class="st-subupdate-grid">
+                <label class="st-subupdate-label" for="settingSubUpdateDayInterval">白天间隔</label>
+                <select class="st-input" id="settingSubUpdateDayInterval"></select>
+                <label class="st-subupdate-label" for="settingSubUpdateNightInterval">夜间间隔</label>
+                <select class="st-input" id="settingSubUpdateNightInterval"></select>
+                <label class="st-subupdate-label" for="settingSubUpdateTimezone">时区</label>
+                <input class="st-input st-subupdate-tz" id="settingSubUpdateTimezone" list="settingSubUpdateTzOptions" placeholder="Asia/Shanghai" autocomplete="off">
+                <span class="st-subupdate-label">白天时段</span>
+                <span class="st-subupdate-span">固定 07:00–24:00（其余为夜间）</span>
+              </div>
+              <datalist id="settingSubUpdateTzOptions">
+                <option value="Asia/Shanghai"></option>
+                <option value="Asia/Tokyo"></option>
+                <option value="Asia/Singapore"></option>
+                <option value="Asia/Hong_Kong"></option>
+                <option value="UTC"></option>
+                <option value="Europe/London"></option>
+                <option value="America/New_York"></option>
+              </datalist>
+              <p class="st-hint">白天（07:00–24:00）按白天间隔检查，其余时间按夜间间隔；调度仍按整点执行。关闭后不再自动拉取订阅，也不再自动测速。默认白天 2 小时，夜间 6 小时。</p>
             </div>
 
             <div class="st-field">
@@ -6131,7 +6171,6 @@ const PROXY_MODE_OPTIONS = [['auto', '自动'], ['on', '代理'], ['off', '直�
 
 /** 设置页滑杆：id / 值框 id / 区间 / 单位 / 0 值文案 */
 const SETTINGS_SLIDERS = [
-  { id: 'settingSubUpdateInterval', out: 'settingSubUpdateIntervalVal', min: 0, max: 24, unit: '小时', zeroLabel: '不更新' },
   { id: 'settingNodeDropLatency', out: 'settingNodeDropLatencyVal', min: 500, max: 10000, unit: 'ms', zeroLabel: '' },
 ];
 
@@ -6159,6 +6198,22 @@ function syncSettingsSliders() {
     el.style.setProperty('--pct', pct + '%');
     if (out) out.textContent = (v === 0 && s.zeroLabel) ? s.zeroLabel : `${v} ${s.unit}`;
   }
+}
+
+/** 填充“订阅自动更新”的小时下拉（幂等） */
+function initSubUpdateControls() {
+  const fill = (id, min, max, unit) => {
+    const el = document.getElementById(id);
+    if (!el || el.dataset.filled) return;
+    el.dataset.filled = '1';
+    let html = '';
+    for (let h = min; h <= max; h++) {
+      html += `<option value="${h}">${String(h).padStart(2, '0')}${unit}</option>`;
+    }
+    el.innerHTML = html;
+  };
+  fill('settingSubUpdateDayInterval', 1, 12, ' 小时');
+  fill('settingSubUpdateNightInterval', 1, 12, ' 小时');
 }
 
 /** 首次进入设置页时绑定交互（幂等） */
@@ -6347,11 +6402,24 @@ function currentProxyFormValues() {
 
 async function loadSettings() {
   bindSettingsControls();
+  initSubUpdateControls();
   try {
     const data = await api('/settings');
     const d = data.data || {};
     document.getElementById('settingAppName').value = d.app_name || '';
-    document.getElementById('settingSubUpdateInterval').value = String(d.sub_update_interval ?? 24);
+    const legacyInterval = Number(d.sub_update_interval);
+    const legacyUsable = Number.isFinite(legacyInterval) && legacyInterval > 0
+      ? Math.min(legacyInterval, 12)
+      : null;
+    const enabledEl = document.getElementById('settingSubUpdateEnabled');
+    if (enabledEl) {
+      enabledEl.checked = d.sub_update_enabled !== undefined
+        ? d.sub_update_enabled !== false
+        : (Number.isFinite(legacyInterval) ? legacyInterval !== 0 : true);
+    }
+    document.getElementById('settingSubUpdateDayInterval').value = String(d.sub_update_day_interval ?? legacyUsable ?? 2);
+    document.getElementById('settingSubUpdateNightInterval').value = String(d.sub_update_night_interval ?? legacyUsable ?? 6);
+    document.getElementById('settingSubUpdateTimezone').value = d.sub_update_timezone || 'Asia/Shanghai';
     document.getElementById('settingNodeDropLatency').value = String(d.core_drop_latency_ms ?? 3000);
     const coreUrlsEl = document.getElementById('settingCoreTestUrls');
     if (coreUrlsEl) {
@@ -8456,8 +8524,14 @@ async function testProxy() {
 
 async function saveSettings() {
   const appName = document.getElementById('settingAppName').value.trim();
-  const subInterval = parseInt(document.getElementById('settingSubUpdateInterval').value, 10);
-  if (Number.isNaN(subInterval) || subInterval < 0 || subInterval > 24) { toast('自动更新间隔须为 0-24 的整数（0 = 不更新）', 'error'); return; }
+  const subEnabled = !!document.getElementById('settingSubUpdateEnabled').checked;
+  const dayInterval = parseInt(document.getElementById('settingSubUpdateDayInterval').value, 10);
+  const nightInterval = parseInt(document.getElementById('settingSubUpdateNightInterval').value, 10);
+  const subTimezone = (document.getElementById('settingSubUpdateTimezone').value || '').trim();
+  if (!Number.isInteger(dayInterval) || dayInterval < 1 || dayInterval > 12) { toast('白天更新间隔须为 1-12 的整数（小时）', 'error'); return; }
+  if (!Number.isInteger(nightInterval) || nightInterval < 1 || nightInterval > 12) { toast('夜间更新间隔须为 1-12 的整数（小时）', 'error'); return; }
+  if (!subTimezone) { toast('时区不能为空', 'error'); return; }
+  try { new Intl.DateTimeFormat('en-US', { timeZone: subTimezone }); } catch { toast('无法识别的时区：' + subTimezone, 'error'); return; }
   const dropLat = parseInt(document.getElementById('settingNodeDropLatency').value, 10);
   if (Number.isNaN(dropLat) || dropLat < 500 || dropLat > 10000) { toast('核心延迟阈值须为 500-10000 的整数（毫秒）', 'error'); return; }
   const coreUrlsRaw = (document.getElementById('settingCoreTestUrls')?.value || '')
@@ -8476,7 +8550,10 @@ async function saveSettings() {
     // 全量回存会把脱敏地址、合并后的 bypass 固化成用户配置。
     const body = {
       app_name: appName,
-      sub_update_interval: subInterval,
+      sub_update_enabled: subEnabled,
+      sub_update_day_interval: dayInterval,
+      sub_update_night_interval: nightInterval,
+      sub_update_timezone: subTimezone,
       core_drop_latency_ms: dropLat,
       core_test_urls: coreUrlsRaw,
     };

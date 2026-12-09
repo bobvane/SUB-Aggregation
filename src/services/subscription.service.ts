@@ -19,7 +19,13 @@ import { createOperationLog } from '@/services/operation-log.service';
 import { createSnapshotCache } from '@/services/config-cache.service';
 
 const NODE_LINK_PREFIXES = ['vmess://', 'vless://', 'trojan://', 'ss://', 'ssr://', 'hysteria2://', 'tuic://'];
-const SUBSCRIPTION_RETRY_DELAYS_MS = [60, 120, 240].map((minutes) => minutes * 60 * 1000);
+/**
+ * 失败订阅的自动重试退避：1h / 2h / 4h。
+ *
+ * 调度器只在整点检查重试（`0 * * * *`），分钟级退避会被下一个整点吞掉；
+ * v2.53.2 起把退避改成小时，与 CHANGELOG 中“1、2、4 小时”的既有描述一致。
+ */
+const SUBSCRIPTION_RETRY_DELAYS_MS = [1, 2, 4].map((hours) => hours * 60 * 60 * 1000);
 
 /**
  * 判断是否为直接节点链接（非 HTTP 订阅 URL）
@@ -45,7 +51,7 @@ export interface SubscriptionService {
   delete(id: string): Promise<boolean>;
   updateDetails(id: string, input: { name?: string; url?: string }): Promise<Subscription | null>;
   setEnabled(id: string, enabled: boolean): Promise<Subscription | null>;
-  update(id: string, fetcher: (url: string) => Promise<string>): Promise<{
+  update(id: string, fetcher: (url: string) => Promise<string>, nowMs?: number): Promise<{
     subscription: Subscription;
     nodes: Node[];
     nodeCount: number;
@@ -192,11 +198,14 @@ export function createSubscriptionService(
       return updated;
     },
 
-    async update(id: string, fetcher: (url: string) => Promise<string>) {
+    async update(id: string, fetcher: (url: string) => Promise<string>, nowMs?: number) {
       const existing = await repos.subscriptions.getById(id);
       if (!existing) {
         throw new Error('Subscription not found');
       }
+      // 自动更新由整点 cron 触发：用 tick 时刻而不是实际完成时刻，
+      // 让 1h/2h/4h 的失败退避正好落在后续整点上（避免每次都滑到再下一个整点）。
+      const attemptAt = nowMs ?? Date.now();
 
       try {
         // 1. 获取内容：如果是节点链接（vless:// 等），直接当作内容解析
@@ -228,7 +237,7 @@ export function createSubscriptionService(
 
         const updated = await repos.subscriptions.update(id, {
           status: 'active',
-          lastFetchAt: Date.now(),
+          lastFetchAt: attemptAt,
           nodeCount: mergedNodes.filter(n => !n.removed_at).length,
           errorMessage: undefined,
           retryCount: 0,
@@ -254,7 +263,7 @@ export function createSubscriptionService(
           diff,
         };
       } catch (err) {
-        const failedAt = Date.now();
+        const failedAt = attemptAt;
         const retryCount = Math.min((existing.retryCount ?? 0) + 1, SUBSCRIPTION_RETRY_DELAYS_MS.length + 1);
         const retryDelay = SUBSCRIPTION_RETRY_DELAYS_MS[retryCount - 1];
         await repos.subscriptions.update(id, {

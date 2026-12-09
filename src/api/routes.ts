@@ -21,6 +21,7 @@ import { nodeFingerprint } from '@/models/node';
 import { deduplicateNodes } from '@/parser';
 import { COUNTRIES, countryFlag } from '@/data/country-codes';
 import { prewarmIpGeo, emptyGeoRequestStats, geoLookupServers, type PrewarmResult } from '@/services/ip-geo.service';
+import { loadSubUpdateSchedule, isValidTimeZone, SUB_UPDATE_SCHEDULE_KEYS } from '@/services/sub-update-schedule';
 import { APP_META, isNewerVersion } from '@/meta';
 import { createCatalogSyncService, CatalogSyncService } from '@/services/catalog-sync.service';
 import { RuleCatalogMeta } from '@/models/rule-catalog';
@@ -1793,7 +1794,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get('/api/settings', requireAuth(auth), async (c) => {
     const appName = await repos.settings.get('app_name');
-    const intervalRaw = await repos.settings.get('sub_update_interval');
+    const subUpdate = await loadSubUpdateSchedule(repos.settings);
     const coreDropRaw = await repos.settings.get(CORE_DROP_LATENCY_KEY);
     const coreTestUrlsRaw = await repos.settings.get(CORE_TEST_URLS_KEY);
     let coreTestUrls: string[] = DEFAULT_CORE_TEST_URLS;
@@ -1814,7 +1815,14 @@ export function createApp(deps: AppDeps): Hono {
       success: true,
       data: {
         app_name: appName ?? 'SUB-Aggregation',
-        sub_update_interval: intervalRaw !== null ? parseInt(intervalRaw, 10) : 24,
+        // v2.53.3：白天/夜间双间隔（sub_update_interval 保留为旧客户端兼容别名）
+        sub_update_enabled: subUpdate.enabled,
+        sub_update_day_interval: subUpdate.dayIntervalHours,
+        sub_update_night_interval: subUpdate.nightIntervalHours,
+        sub_update_day_start: subUpdate.dayStartHour,
+        sub_update_day_end: subUpdate.dayEndHour,
+        sub_update_timezone: subUpdate.timeZone,
+        sub_update_interval: subUpdate.enabled ? subUpdate.dayIntervalHours : 0,
         core_drop_latency_ms: coreDropRaw !== null ? parseInt(coreDropRaw, 10) : DEFAULT_CORE_DROP_LATENCY_MS,
         core_test_urls: coreTestUrls,
         // legacy alias（旧前端/旧客户端兼容）
@@ -1841,6 +1849,14 @@ export function createApp(deps: AppDeps): Hono {
   app.put('/api/settings', requireAuth(auth), async (c) => {
     const body = await readBody<{
       app_name?: string;
+      sub_update_enabled?: boolean;
+      sub_update_day_interval?: number;
+      sub_update_night_interval?: number;
+      /** 已废弃：白天时段固定 07:00–24:00；旧客户端仍可提交，值会被忽略 */
+      sub_update_day_start?: number;
+      sub_update_day_end?: number;
+      sub_update_timezone?: string;
+      /** legacy：旧客户端仍可写，按 0=关闭 / 1-12 沿用 / 13-24 夹到 12 迁移 */
       sub_update_interval?: number;
       node_drop_latency_ms?: number;
       core_drop_latency_ms?: number;
@@ -1852,13 +1868,73 @@ export function createApp(deps: AppDeps): Hono {
     if (body.app_name) {
       await repos.settings.set('app_name', body.app_name);
     }
-    if (body.sub_update_interval !== undefined) {
-      const h = Number(body.sub_update_interval);
-      if (!Number.isInteger(h) || h < 0 || h > 24) {
-        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '自动更新间隔须为 0-24 的整数（小时，0 = 不更新）' } }, 400);
+
+    // ============ 订阅自动更新：白天/夜间双间隔（白天时段固定 07:00–24:00） ============
+    const hasSubUpdateChange =
+      body.sub_update_enabled !== undefined ||
+      body.sub_update_day_interval !== undefined ||
+      body.sub_update_night_interval !== undefined ||
+      body.sub_update_timezone !== undefined ||
+      body.sub_update_interval !== undefined;
+
+    if (hasSubUpdateChange) {
+      const current = await loadSubUpdateSchedule(repos.settings);
+      const next = { ...current };
+
+      // 旧字段优先迁移，再由新字段覆盖（旧客户端只会发这个字段）
+      if (body.sub_update_interval !== undefined) {
+        const h = Number(body.sub_update_interval);
+        if (!Number.isInteger(h) || h < 0 || h > 24) {
+          return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '自动更新间隔须为 0-24 的整数（小时，0 = 不更新）' } }, 400);
+        }
+        next.enabled = h !== 0;
+        if (h > 0) {
+          const migrated = Math.min(h, 12);
+          next.dayIntervalHours = migrated;
+          next.nightIntervalHours = migrated;
+        }
       }
-      await repos.settings.set('sub_update_interval', String(h));
+
+      if (body.sub_update_enabled !== undefined) {
+        if (typeof body.sub_update_enabled !== 'boolean') {
+          return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: 'sub_update_enabled 必须是布尔值' } }, 400);
+        }
+        next.enabled = body.sub_update_enabled;
+      }
+      if (body.sub_update_day_interval !== undefined) {
+        const v = Number(body.sub_update_day_interval);
+        if (!Number.isInteger(v) || v < 1 || v > 12) {
+          return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '白天更新间隔须为 1-12 的整数（小时）' } }, 400);
+        }
+        next.dayIntervalHours = v;
+      }
+      if (body.sub_update_night_interval !== undefined) {
+        const v = Number(body.sub_update_night_interval);
+        if (!Number.isInteger(v) || v < 1 || v > 12) {
+          return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '夜间更新间隔须为 1-12 的整数（小时）' } }, 400);
+        }
+        next.nightIntervalHours = v;
+      }
+      if (body.sub_update_timezone !== undefined) {
+        if (typeof body.sub_update_timezone !== 'string' || !body.sub_update_timezone.trim()) {
+          return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '时区不能为空' } }, 400);
+        }
+        const tz = body.sub_update_timezone.trim();
+        if (!isValidTimeZone(tz)) {
+          return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: `无法识别的时区: ${tz}` } }, 400);
+        }
+        next.timeZone = tz;
+      }
+      // sub_update_day_start / sub_update_day_end 已废弃：白天时段固定 07:00–24:00，忽略旧客户端传入值。
+
+      await repos.settings.set(SUB_UPDATE_SCHEDULE_KEYS.enabled, next.enabled ? '1' : '0');
+      await repos.settings.set(SUB_UPDATE_SCHEDULE_KEYS.dayInterval, String(next.dayIntervalHours));
+      await repos.settings.set(SUB_UPDATE_SCHEDULE_KEYS.nightInterval, String(next.nightIntervalHours));
+      await repos.settings.set(SUB_UPDATE_SCHEDULE_KEYS.timeZone, next.timeZone);
+      // 旧版本回滚/旧窗口读取仍可用；启用时写入白天间隔，关闭写 0。
+      await repos.settings.set(SUB_UPDATE_SCHEDULE_KEYS.legacyInterval, next.enabled ? String(next.dayIntervalHours) : '0');
     }
+
     if (body.node_drop_latency_ms !== undefined) {
       // legacy：旧客户端仍可写；v2.50.0 起测速改用 core_drop_latency_ms，此值不再参与判定
       const v = Number(body.node_drop_latency_ms);

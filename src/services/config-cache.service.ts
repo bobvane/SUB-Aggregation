@@ -11,6 +11,8 @@
  * - 规则选择 / 整组开关 / 自定义规则
  * - 禁用节点 / 锁定节点
  * - 手动「刷新输出配置」（POST /api/output/refresh）
+ * - **健康测速写入后**（v2.53.2）—— 健康状态影响 getDroppedNodes() 与地理组排序，
+ *   不失效会让旧快照长期保留已抛弃节点/旧顺序
  */
 
 import { KVStorage } from '@/storage/kv';
@@ -34,6 +36,32 @@ async function generateETag(content: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(content));
   const bytes = new Uint8Array(buf);
   return `\"${Array.from(bytes.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('')}\"`;
+}
+
+/**
+ * 旧版本快照保留 7 天。
+ *
+ * key 里带 appVersion + config_version，版本一推进旧 key 就再也不会被读取；
+ * 若不设 TTL，每小时订阅更新 + 客户端拉取会持续堆积 ~120KB 的快照。
+ * 7 天足以覆盖“生成期间版本推进 → 写回旧键”的并发窗口，也方便排查问题。
+ */
+const SNAPSHOT_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+/** 只依赖 get/put 的窄接口，便于测速引擎等模块直接复用 */
+export type SnapshotVersionStore = Pick<KVStorage, 'get' | 'put'>;
+
+/**
+ * 自增配置数据版本（快照失效）。
+ *
+ * 单独导出，供 node-probe 在健康数据落库后调用：健康结果会影响
+ * getDroppedNodes()/地理组排序，必须让旧快照失效。
+ */
+export async function invalidateSnapshotVersion(kv: SnapshotVersionStore): Promise<number> {
+  const raw = await kv.get(KV_KEYS.configVersion);
+  const current = raw ? parseInt(raw, 10) : 0;
+  const next = (Number.isInteger(current) ? current : 0) + 1;
+  await kv.put(KV_KEYS.configVersion, String(next));
+  return next;
 }
 
 /**
@@ -65,7 +93,10 @@ export function createSnapshotCache(kv: KVStorage, appVersion: string = APP_META
     async setCachedConfig(format: string, content: string, version: number) {
       const etag = await generateETag(content);
       const key = KV_KEYS.configSnapshot(format, snapVersion(version));
-      await kv.put(key, JSON.stringify({ content, etag, version, timestamp: Date.now() }));
+      // 旧版本键不会再有读者，靠 TTL 回收，避免历史快照无限增长。
+      await kv.put(key, JSON.stringify({ content, etag, version, timestamp: Date.now() }), {
+        expirationTtl: SNAPSHOT_TTL_SECONDS,
+      });
     },
 
     async peek(format: string) {
@@ -94,10 +125,7 @@ export function createSnapshotCache(kv: KVStorage, appVersion: string = APP_META
     },
 
     async incrementVersion(): Promise<number> {
-      const v = await this.getVersion();
-      const next = v + 1;
-      await kv.put(KV_KEYS.configVersion, String(next));
-      return next;
+      return invalidateSnapshotVersion(kv);
     },
   };
 }

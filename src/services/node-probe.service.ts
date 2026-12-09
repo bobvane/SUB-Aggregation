@@ -32,6 +32,8 @@ import {
   DEFAULT_CORE_TEST_URLS,
   CORE_FULL_PROBE_INTERVAL_MS,
 } from '@/services/core-probe.service';
+import { invalidateSnapshotVersion } from '@/services/config-cache.service';
+import { loadSubUpdateSchedule, resolveActiveIntervalHours } from '@/services/sub-update-schedule';
 
 const HEALTH_HISTORY_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 天
 
@@ -135,7 +137,7 @@ export const nodeFingerprint = canonicalNodeFingerprint;
  * 四维 Score 计算（阶段 2 / 评分代次 4 起：延迟维度改中位数，稳定性改为样本 CV）
  * Score = 35% 可用率 + 30% 延迟得分 + 25% TLS成功率 + 10% 最近稳定性
  *
- * 窗口：sub_update_interval 小时（resolveWindowHours）
+ * 窗口：当前时段对应的订阅更新间隔（resolveWindowHours）
  */
 export interface ScoreInput {
   tcpLatency: number | null;
@@ -387,13 +389,14 @@ export interface HealthStorage {
 }
 
 /**
- * 统计窗口 = 设置页「链接更新时间」sub_update_interval（小时 1-24）。
- * 0=不自动更新 → 回退 24；缺失/非法同样回退 24。
+ * 统计窗口 = 当前时段对应的订阅更新间隔（白天/夜间分别取各自间隔）。
+ * 自动更新关闭/读取失败 → 回退 24。
  */
 export async function resolveWindowHours(storage: HealthStorage): Promise<number> {
   try {
-    const h = Number.parseInt((await storage.get(KV_KEYS.setting('sub_update_interval'))) ?? '', 10);
-    return Number.isFinite(h) && h >= 1 && h <= 24 ? h : 24;
+    const schedule = await loadSubUpdateSchedule({ get: (k: string) => storage.get(KV_KEYS.setting(k)) });
+    if (!schedule.enabled) return 24;
+    return resolveActiveIntervalHours(schedule, Date.now());
   } catch {
     return 24;
   }
@@ -639,7 +642,7 @@ async function readCoreTestUrls(storage: HealthStorage): Promise<string[]> {
 
 /**
  * 全量/增量探测所有节点（mihomo 核心真实测速）
- * windowHours 省略时自动取设置页 sub_update_interval（刷新一次测一次，窗口跟着走）
+ * windowHours 省略时自动取当前时段对应的订阅更新间隔（刷新一次测一次，窗口跟着走）
  */
 async function doProbeAllNodes(
   nodes: Node[],
@@ -664,6 +667,7 @@ async function doProbeAllNodes(
 
   // 写入历史 + 计算评分 + 状态机 + 写最新快照
   const machineStatus = new Map<string, 'active' | 'suspect' | 'disabled'>();
+  let wroteHealth = false;
   for (const result of results) {
     // 核心不可用/单批失败：标记 unknown，不写历史、不写快照、不参与状态机（保留旧健康数据）。
     if (result.status === 'unknown') {
@@ -730,6 +734,17 @@ async function doProbeAllNodes(
       KV_KEYS.healthLatest(result.fingerprint),
       JSON.stringify({ ...result, statusMachine: stateMachine.status })
     );
+    wroteHealth = true;
+  }
+
+  // 健康结果会影响 getDroppedNodes() 与地理组排序 → 让旧输出快照失效。
+  // 生成期间若有请求，版本捕获机制会把它写到旧键，下一次请求重新生成。
+  if (wroteHealth) {
+    try {
+      await invalidateSnapshotVersion(storage);
+    } catch (e) {
+      console.warn(`[Probe] 配置快照失效失败(不影响测速): ${(e as Error).message}`);
+    }
   }
 
   // 更新增量测速元数据（只记录本轮实际测过的节点；单节点测速跳过，避免打乱全量节奏）

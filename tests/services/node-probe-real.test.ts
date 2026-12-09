@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { probeAllNodes, resetProbeDataIfEngineChanged, type HealthStorage } from '@/services/node-probe.service';
 import { setCoreProbeRunnerForTest } from '@/services/core-probe.service';
 import { nodeFingerprint, type Node } from '@/models/node';
+import { KV_KEYS } from '@/models/config';
 
 function memStorage(): HealthStorage {
   const m = new Map<string, string>();
@@ -82,6 +83,13 @@ describe('核心测速 → 健康引擎闭环', () => {
     expect(latest.statusMachine).toBe('active');
     expect(latest.score).toBeGreaterThan(0);
     expect(latest.tcpLatency).toBe(250);
+  });
+
+  it('v2.53.2：健康数据落库后自增 config_version，让输出快照失效', async () => {
+    const storage = memStorage();
+    await storage.put(KV_KEYS.configVersion, '7');
+    await probeAllNodes([makeNode('up')], storage, 24, { full: true });
+    expect(await storage.get(KV_KEYS.configVersion)).toBe('8');
   });
 
   it('引擎 5 / 评分 5 / 结构 1；升级不删除历史，TTL 仍正常清理', async () => {

@@ -14,6 +14,7 @@ import { deduplicateNodes } from '@/parser';
 import { fetchSubscription } from '@/engine/fetcher';
 import { createHttpClient, type HttpClient } from '@/engine/http-client';
 import { migrateLegacyEnvProxy, migrateLegacyProxyConfig } from '@/engine/proxy-config';
+import { loadSubUpdateSchedule, resolveActiveIntervalHours } from '@/services/sub-update-schedule';
 import HTML from '@/html';
 
 /** 运行时配置：来自 process.env（容器环境变量） */
@@ -203,7 +204,20 @@ export function isSubAutoUpdateDue(intervalHours: number, lastAtMs: number, nowM
   return nowMs - lastAtMs >= intervalHours * 3_600_000 - 60_000;
 }
 
-/** 定时任务：每月 1 号 03:00 UTC 规则目录同步；按用户设定间隔（默认 24 小时）自动更新全部订阅 */
+/**
+ * 进程内串行化地理预填充。
+ *
+ * 整点订阅更新后的 prewarm 与每分钟 GeoRetry 可能同时命中同一批未识别 IP；
+ * 串行执行避免重复的 DoH / ip-api 请求，也避免两边同时改写 geo_pending_retry 门闩。
+ */
+let geoPrewarmChain: Promise<unknown> = Promise.resolve();
+function enqueueGeoPrewarm<T>(task: () => Promise<T>): Promise<T> {
+  const run = geoPrewarmChain.then(task, task);
+  geoPrewarmChain = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** 定时任务：每月 1 号 03:00 UTC 规则目录同步；按白天/夜间间隔（默认白天 2 小时、夜间 6 小时）自动更新全部订阅 */
 export async function runScheduled(
   cron: string,
   scheduledTime: number,
@@ -270,7 +284,7 @@ export async function runScheduled(
       }
 
       // 全量批量重查（batchQuery 内部 15 次/分钟限流兜底，未识别 IP 全在池子里一次查完）
-      const res = await prewarmIpGeo(unlocated, ipGeoCache, geoFetch);
+      const res = await enqueueGeoPrewarm(() => prewarmIpGeo(unlocated, ipGeoCache, geoFetch));
       const after = await filterUnlocatedServers(servers, ipGeoCache);
       await setGeoRetryGate(repos.settings, { ts: Date.now(), count: gate.count + 1, active: true });
       if (after.length === 0) {
@@ -288,13 +302,13 @@ export async function runScheduled(
     return;
   }
 
-  // 订阅自动更新（设置页 sub_update_interval：间隔小时数 1-24，0 = 不更新，默认 24）
-  // v2.31.2：由「每天固定时刻」改为「每隔 N 小时」，时间戳落 sub_update_last_at
+  // 订阅自动更新：白天/夜间双间隔（整点检查，按当前时段取对应间隔）
+  // 旧版 sub_update_interval 仍作为迁移来源；时间戳落 sub_update_last_at
   const now = scheduledTime || Date.now();
-  const parsedInterval = Number.parseInt((await repos.settings.get('sub_update_interval')) ?? '', 10);
-  const interval = Number.isInteger(parsedInterval) ? parsedInterval : 24;
+  const schedule = await loadSubUpdateSchedule(repos.settings);
+  const activeIntervalHours = resolveActiveIntervalHours(schedule, now);
   const lastAt = Number((await repos.settings.get('sub_update_last_at')) ?? 0);
-  const regularUpdateDue = isSubAutoUpdateDue(interval, lastAt, now);
+  const regularUpdateDue = isSubAutoUpdateDue(activeIntervalHours, lastAt, now);
 
   const subs = createSubscriptionService(
     repos,
@@ -307,11 +321,12 @@ export async function runScheduled(
   const allSubscriptions = await subs.list();
   const subscriptionsToUpdate = regularUpdateDue
     ? allSubscriptions.filter((s) => s.enabled)
-    : interval > 0
+    : schedule.enabled
       ? allSubscriptions.filter((s) =>
           s.enabled && s.status === 'error' &&
           (s.retryCount ?? 0) > 0 && (s.retryCount ?? 0) <= 3 &&
-          typeof s.nextRetryAt === 'number' && s.nextRetryAt <= now
+          // 与 isSubAutoUpdateDue 同口径留 60 秒余量：tick 的秒级抖动不应让重试滑到下一个整点
+          typeof s.nextRetryAt === 'number' && s.nextRetryAt <= now + 60_000
         )
       : [];
   if (!regularUpdateDue && subscriptionsToUpdate.length === 0) return;
@@ -326,7 +341,7 @@ export async function runScheduled(
     if (!updateIds.has(s.id)) continue;
     updateAttempts++;
     try {
-      const { nodeCount } = await subs.update(s.id, fetchSub);
+      const { nodeCount } = await subs.update(s.id, fetchSub, now);
       results.push(`${s.name}:${nodeCount}节点`);
     } catch (e) {
       updateFailures++;
@@ -379,7 +394,7 @@ export async function runScheduled(
     const servers = geoLookupServers(allNodes);
     if (servers.length > 0) {
       const ipGeoCache = { get: (k: string) => repos.settings.get(k), set: (k: string, v: string, ttl?: number) => repos.settings.set(k, v, ttl ? { expirationTtl: ttl } : undefined) };
-      const geoResult = await prewarmIpGeo(servers, ipGeoCache, geoFetch);
+      const geoResult = await enqueueGeoPrewarm(() => prewarmIpGeo(servers, ipGeoCache, geoFetch));
       const unlocated = await filterUnlocatedServers(servers, ipGeoCache);
       await activateGeoRetry(unlocated.length, repos.settings);
       console.warn(`[SubAutoUpdate] IP地理预填充完成: 总数 ${geoResult.total}，已缓存 ${geoResult.cached}，新查 ${geoResult.queried}，解析成功 ${geoResult.resolved}，失败 ${geoResult.failed}，剩余未识别 ${unlocated.length}`);

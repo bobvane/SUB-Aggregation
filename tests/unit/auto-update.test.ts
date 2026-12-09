@@ -8,7 +8,8 @@ import type { Env } from '@/app';
 import { MemoryKvAdapter, createRepositories } from '@/storage/kv';
 
 const H = 3_600_000;
-const NOW = Date.UTC(2026, 8, 26, 10, 0, 0);
+const NOW = Date.UTC(2026, 8, 26, 10, 0, 0); // 18:00 Asia/Shanghai（白天）
+const NIGHT_NOW = Date.UTC(2026, 8, 26, 17, 0, 0); // 01:00 Asia/Shanghai（夜间）
 
 describe('isSubAutoUpdateDue', () => {
   it('0 或非法值 = 不更新', () => {
@@ -42,6 +43,58 @@ describe('runScheduled - 订阅自动更新', () => {
     repos = createRepositories(kv);
   });
 
+  /** 白天 07:00–24:00 / 2h，夜间 / 6h，Asia/Shanghai */
+  async function useDayNightSchedule() {
+    await repos.settings.set('sub_update_enabled', '1');
+    await repos.settings.set('sub_update_day_interval', '2');
+    await repos.settings.set('sub_update_night_interval', '6');
+    await repos.settings.set('sub_update_day_start', '7');
+    await repos.settings.set('sub_update_day_end', '24');
+    await repos.settings.set('sub_update_timezone', 'Asia/Shanghai');
+  }
+
+  it('白天按白天间隔：1h 不更新、2h 更新', async () => {
+    await useDayNightSchedule();
+    await repos.subscriptions.create({ name: 'day', url: 'https://example.com/day' });
+    await repos.settings.set('sub_update_last_at', String(NOW - H));
+
+    const called: string[] = [];
+    const fetcher = async (url: string) => {
+      called.push(url);
+      return '';
+    };
+
+    await runScheduled('0 * * * *', NOW, kv, env, fetcher);
+    expect(called).toEqual([]);
+    expect(await repos.settings.get('sub_update_last_at')).toBe(String(NOW - H));
+
+    await repos.settings.set('sub_update_last_at', String(NOW - 2 * H));
+    await runScheduled('0 * * * *', NOW, kv, env, fetcher);
+    expect(called).toEqual(['https://example.com/day']);
+    expect(await repos.settings.get('sub_update_last_at')).toBe(String(NOW));
+  });
+
+  it('夜间按夜间间隔：2h 不更新、6h 更新', async () => {
+    await useDayNightSchedule();
+    await repos.subscriptions.create({ name: 'night', url: 'https://example.com/night' });
+    await repos.settings.set('sub_update_last_at', String(NIGHT_NOW - 2 * H));
+
+    const called: string[] = [];
+    const fetcher = async (url: string) => {
+      called.push(url);
+      return '';
+    };
+
+    await runScheduled('0 * * * *', NIGHT_NOW, kv, env, fetcher);
+    expect(called).toEqual([]);
+    expect(await repos.settings.get('sub_update_last_at')).toBe(String(NIGHT_NOW - 2 * H));
+
+    await repos.settings.set('sub_update_last_at', String(NIGHT_NOW - 6 * H));
+    await runScheduled('0 * * * *', NIGHT_NOW, kv, env, fetcher);
+    expect(called).toEqual(['https://example.com/night']);
+    expect(await repos.settings.get('sub_update_last_at')).toBe(String(NIGHT_NOW));
+  });
+
   it('间隔设为 0 → 不更新，也不写时间戳', async () => {
     await repos.settings.set('sub_update_interval', '0');
     await runScheduled('0 * * * *', NOW, kv, env);
@@ -60,6 +113,38 @@ describe('runScheduled - 订阅自动更新', () => {
     await repos.settings.set('sub_update_last_at', String(NOW - 7 * H));
     await runScheduled('0 * * * *', NOW, kv, env);
     expect(await repos.settings.get('sub_update_last_at')).toBe(String(NOW));
+  });
+
+  it('v2.53.2：首次失败按 1 小时退避安排重试（与整点调度一致）', async () => {
+    await repos.settings.set('sub_update_interval', '24');
+    const failed = await repos.subscriptions.create({ name: 'fail', url: 'https://example.com/x' });
+
+    await runScheduled('0 * * * *', NOW, kv, env, async () => {
+      throw new Error('network down');
+    });
+
+    const sub = await repos.subscriptions.getById(failed.id);
+    expect(sub?.retryCount).toBe(1);
+    // 自动更新由整点触发，退避从 tick 时刻算起，正好落在下一个整点
+    expect(sub?.nextRetryAt).toBe(NOW + H);
+  });
+
+  it('v2.53.2：整点抖动 60 秒内的重试仍按点执行', async () => {
+    await repos.settings.set('sub_update_interval', '24');
+    await repos.settings.set('sub_update_last_at', String(NOW));
+    const sub = await repos.subscriptions.create({ name: 'retry', url: 'https://example.com/retry' });
+    await repos.subscriptions.update(sub.id, {
+      status: 'error', errorMessage: 'down', retryCount: 1,
+      nextRetryAt: NOW + H + 30_000, lastErrorAt: NOW,
+    });
+
+    const called: string[] = [];
+    await runScheduled('0 * * * *', NOW + H, kv, env, async (url) => {
+      called.push(url);
+      return '';
+    });
+
+    expect(called).toEqual([sub.url]);
   });
 
   it('常规更新失败后，到重试时间只重试失败订阅且不推进常规更新时间', async () => {

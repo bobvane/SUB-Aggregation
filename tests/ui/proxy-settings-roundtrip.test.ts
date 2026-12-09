@@ -50,7 +50,10 @@ function sliceSettingsFunctions(): string {
 }
 
 const ELEMENT_IDS = [
-  'settingAppName', 'settingSubUpdateInterval', 'settingNodeDropLatency',
+  'settingAppName', 'settingSubUpdateEnabled',
+  'settingSubUpdateDayInterval', 'settingSubUpdateNightInterval',
+  'settingSubUpdateDayStart', 'settingSubUpdateDayEnd', 'settingSubUpdateTimezone',
+  'settingNodeDropLatency',
   'settingCoreTestUrls', 'coreVersion', 'corePath', 'coreHint',
   'proxyProtocol', 'proxyHost', 'proxyPort', 'proxyAdvanced', 'settingProxyUrl',
   'proxyUrlPreview', 'proxyTargetsList', 'proxyTestResult',
@@ -74,7 +77,12 @@ function createHarness(payload: SettingsPayload) {
     };
   }
   elements.settingAppName.value = 'SUB-Aggregation';
-  elements.settingSubUpdateInterval.value = '24';
+  elements.settingSubUpdateEnabled.checked = true;
+  elements.settingSubUpdateDayInterval.value = '2';
+  elements.settingSubUpdateNightInterval.value = '6';
+  elements.settingSubUpdateDayStart.value = '7';
+  elements.settingSubUpdateDayEnd.value = '24';
+  elements.settingSubUpdateTimezone.value = 'Asia/Shanghai';
   elements.settingNodeDropLatency.value = '3000';
   elements.settingCoreTestUrls.value = 'https://www.gstatic.com/generate_204';
 
@@ -115,6 +123,7 @@ function createHarness(payload: SettingsPayload) {
   const sandbox: Record<string, unknown> = {
     // vm 的新 context 只有 ECMAScript 内建，URL 需要显式注入
     URL,
+    Intl,
     document: {
       title: '',
       getElementById: (id: string) => elements[id] ?? null,
@@ -156,7 +165,13 @@ const TARGETS = [
 
 const payload = (overrides: SettingsPayload = {}): SettingsPayload => ({
   app_name: 'SUB-Aggregation',
-  sub_update_interval: 24,
+  sub_update_enabled: true,
+  sub_update_day_interval: 2,
+  sub_update_night_interval: 6,
+  sub_update_day_start: 7,
+  sub_update_day_end: 24,
+  sub_update_timezone: 'Asia/Shanghai',
+  sub_update_interval: 2,
   node_drop_latency_ms: 2000,
   core_drop_latency_ms: 3000,
   core_test_urls: ['https://www.gstatic.com/generate_204'],

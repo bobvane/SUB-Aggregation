@@ -116,7 +116,7 @@ Score = Math.max(0, Math.min(100, Math.round(
   **NaN / ±Infinity / null / undefined / 缺失字段一律不作为有效样本**。
 - **CV** = `样本标准差（分母 n−1） / 均值`；`mean === 0` 时 CV 按 0 处理（稳定性 = 1）；
   mean 非有限时稳定性取 0.5。
-- **统计窗口** = 设置页 `sub_update_interval`（1-24h），`resolveWindowHours` 读取，缺失/非法回退 24。
+- **统计窗口** = 当前时段对应的订阅更新间隔（白天/夜间分别取各自间隔）；自动更新关闭/缺失/非法回退 24，`resolveWindowHours` 读取。
 - **时间过滤**：仅接受 `timestamp` 为有限数且 `> 0` 的记录，再按窗口过滤，最后按 timestamp 降序
   ——聚合结果与历史输入顺序**无关**。
 - **Q1 归零例外（阶段 2 业务规则）**：本轮探测失败（TCP 不通 / TCP 通但 TLS 握手失败 /
