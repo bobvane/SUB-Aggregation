@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.53.4 — 2026-12-09
+
+处理依赖安全告警（Dependabot / npm audit）。
+
+- `@typescript-eslint/eslint-plugin` / `@typescript-eslint/parser` 升级到 `8.75.0`，修复 `typescript-estree` 链路的中危告警。
+- `@hono/node-server` 升级到 `2.1.11`。
+- `overrides` 新增 `minimatch ^11.0.12`（修复 glob 放大 DoS）和 `cross-spawn ^7.1.2`（修复 Windows 命令/参数注入，critical）。
+- `npm audit` 结果由 7 项（1 critical / 6 moderate）降为 **0 项**；lint、类型检查、99 个测试文件 / 1004 个测试全部通过。
+- 运行时依赖（hono / yaml / undici）仍在兼容范围内取最新，未做破坏性大版本跳跃。
+
 ## v2.53.3 — 2026-12-09
 
 订阅自动更新支持白天/夜间双间隔（白天时段固定 07:00–24:00）。
