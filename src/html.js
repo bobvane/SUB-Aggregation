@@ -2443,7 +2443,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
     <div class="list-toolbar fade-up">
       <div class="search-box">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="nodeSearch" type="search" placeholder="搜索节点名或地址…" oninput="filterNodes()" aria-label="搜索节点">
+        <input id="nodeSearch" type="search" placeholder="搜索节点名或地址…" oninput="onNodeSearchInput()" aria-label="搜索节点">
       </div>
       <div class="segmented" id="nodeHealthSeg" role="group" aria-label="按节点状态筛选">
         <button type="button" data-v="all" class="active" onclick="setNodeFilter('all')">全部</button>
@@ -3587,7 +3587,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
 </script>
 <script>// ============ State ============
-let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null };
+let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null, nodeSearchCommitted: '' };
 
 const LIST_PREFS_KEY = 'sub-aggregation-list-view';
 function readListPrefs() {
@@ -3599,7 +3599,7 @@ function saveListPrefs() {
       subSearch: document.getElementById('subSearch')?.value || '',
       subStatusFilter: document.getElementById('subStatusFilter')?.value || 'all',
       subSort: document.getElementById('subSort')?.value || 'default',
-      nodeSearch: document.getElementById('nodeSearch')?.value || '',
+      nodeSearch: state.nodeSearchCommitted,
       nodeHealthFilter: document.getElementById('nodeHealthFilter')?.value || 'all',
       nodeProtocolFilter: document.getElementById('nodeProtocolFilter')?.value || 'all',
       nodeSort: document.getElementById('nodeSort')?.value || 'default',
@@ -3613,6 +3613,8 @@ function loadListPrefs() {
     const el = document.getElementById(id);
     if (el && typeof value === 'string') el.value = value;
   }
+  // 节点搜索词来自偏好时直接视为已提交，避免首屏用空关键词渲染后再闪一次
+  if (typeof prefs.nodeSearch === 'string') setNodeSearchCommitted(prefs.nodeSearch);
   state.nodeLatencySort = document.getElementById('nodeSort')?.value === 'latency-asc' ? 'asc'
     : (document.getElementById('nodeSort')?.value === 'latency-desc' ? 'desc' : null);
 }
@@ -4873,7 +4875,9 @@ function openSubscriptionFilter(filter) {
 }
 
 function openNodeFilter(filter) {
+  commitNodeSearch();
   document.getElementById('nodeSearch').value = '';
+  setNodeSearchCommitted('');
   document.getElementById('nodeHealthFilter').value = filter;
   document.getElementById('nodeProtocolFilter').value = 'all';
   scrollNodesToTop();
@@ -5425,6 +5429,7 @@ function defaultNodeOrder(a, b) {
 
 // 点击「延迟」表头切换 升序 → 降序 → 取消
 function sortNodesByLatency() {
+  commitNodeSearch();
   state.nodeLatencySort = state.nodeLatencySort === null ? 'asc' : (state.nodeLatencySort === 'asc' ? 'desc' : null);
   const select = document.getElementById('nodeSort');
   if (select) select.value = state.nodeLatencySort ? \`latency-\${state.nodeLatencySort}\` : 'default';
@@ -5433,6 +5438,7 @@ function sortNodesByLatency() {
 }
 
 function sortNodes() {
+  commitNodeSearch();
   const sort = document.getElementById('nodeSort')?.value || 'default';
   state.nodeLatencySort = sort === 'latency-asc' ? 'asc' : (sort === 'latency-desc' ? 'desc' : null);
   saveListPrefs();
@@ -5475,6 +5481,7 @@ function dismissNodeTip() {
 
 // 分段筛选（隐藏的 #nodeHealthFilter 承接原状态机）
 function setNodeFilter(v) {
+  commitNodeSearch();
   const sel = document.getElementById('nodeHealthFilter');
   if (sel) sel.value = v;
   scrollNodesToTop();
@@ -5640,9 +5647,10 @@ function computeNodeWindow(total, scrollTop, rowH, visibleRows, buffer) {
   };
 }
 
-/** 计算当前搜索/筛选/排序后的完整节点视图和统计。 */
+/** 计算当前搜索/筛选/排序后的完整节点视图和统计。
+ *  P0-C1：搜索使用「已提交」的关键词，输入框在防抖到期前只更新自身显示。 */
 function computeNodeView() {
-  const search = (document.getElementById('nodeSearch')?.value || '').trim().toLocaleLowerCase();
+  const search = String(state.nodeSearchCommitted || '').trim().toLocaleLowerCase();
   const healthFilter = document.getElementById('nodeHealthFilter')?.value || 'all';
   const protocolFilter = document.getElementById('nodeProtocolFilter')?.value || 'all';
   const sort = document.getElementById('nodeSort')?.value || 'default';
@@ -6069,7 +6077,81 @@ function renderHealthChart(hist) {
     + \`<div class="nd-hist-axis"><span>\${bars.length} 次前</span><span>现在</span></div></div>\`;
 }
 
-function filterNodes() { saveListPrefs(); renderNodes(); }
+function filterNodes() { commitNodeSearch(); saveListPrefs(); renderNodes(); }
+
+// ===== P0-C1：节点搜索防抖与输入竞态治理 =====
+// 输入框只负责即时显示；250ms 内无新输入才把关键词提交到 state.nodeSearchCommitted，
+// 过滤、统计、虚拟窗口都只读取已提交值，因此不会出现“输入已变、列表仍读旧值”。
+const NODE_SEARCH_DEBOUNCE_MS = 250;
+let nodeSearchTimer = null;
+let nodeSearchComposing = false;
+
+function clearNodeSearchTimer() {
+  if (nodeSearchTimer != null) {
+    clearTimeout(nodeSearchTimer);
+    nodeSearchTimer = null;
+  }
+}
+
+/** 立即取消待执行的防抖并提交当前输入（清空、筛选、排序、离开页面时使用）。 */
+function commitNodeSearch() {
+  clearNodeSearchTimer();
+  setNodeSearchCommitted(document.getElementById('nodeSearch')?.value || '');
+}
+
+/** 只更新“已提交搜索值”，返回是否变化；不触发渲染。 */
+function setNodeSearchCommitted(value) {
+  const next = String(value || '');
+  if (state.nodeSearchCommitted === next) return false;
+  state.nodeSearchCommitted = next;
+  return true;
+}
+
+function onNodeSearchInput() {
+  // 中文输入法候选组合期间不提交，等 compositionend 后再计时
+  if (nodeSearchComposing) return;
+  clearNodeSearchTimer();
+  nodeSearchTimer = setTimeout(runNodeSearch, NODE_SEARCH_DEBOUNCE_MS);
+}
+
+function runNodeSearch() {
+  nodeSearchTimer = null;
+  if (nodeSearchComposing) return;
+  const input = document.getElementById('nodeSearch');
+  if (!input) return;
+  const v = input.value || '';
+  if (!setNodeSearchCommitted(v)) return;
+  saveListPrefs();
+  if (state.currentPage !== 'nodes') { state.nodeDirty = true; return; }
+  scrollNodesToTop();
+  renderNodes();
+}
+
+function onNodeSearchCompositionStart() {
+  // 组合期间若已有计时器，取消它对半成品拼音的提交
+  nodeSearchComposing = true;
+  clearNodeSearchTimer();
+}
+
+/** 输入法组合结束：以最终候选值作为搜索内容，再走 250ms 防抖。 */
+function onNodeSearchCompositionEnd(e) {
+  nodeSearchComposing = false;
+  const input = document.getElementById('nodeSearch');
+  if (input && e && typeof e.data === 'string') input.value = e.data;
+  onNodeSearchInput();
+}
+
+(function bindNodeSearchEvents() {
+  const input = document.getElementById('nodeSearch');
+  if (!input || input.dataset.searchBound === '1') return;
+  input.dataset.searchBound = '1';
+  input.addEventListener('input', onNodeSearchInput);
+  input.addEventListener('compositionstart', () => {
+    // e.isComposing 在部分浏览器延后为 true，组合期一律按组合处理
+    onNodeSearchCompositionStart();
+  });
+  input.addEventListener('compositionend', onNodeSearchCompositionEnd);
+})();
 
 // ============ 节点名清洗（v2.35 已废弃：改为生成时自动命名，见 config.service.smartRename） ============
 
@@ -9396,6 +9478,5 @@ window.addEventListener('hashchange', () => {
 });
 </script>
 </body>
-</html>
-`;
+</html>`;
 export default HTML;

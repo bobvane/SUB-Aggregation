@@ -91,6 +91,8 @@ function makeSandbox(nodes: Array<Record<string, unknown>>) {
     'nodesScrollRail', 'nodesScrollThumb', 'latencySortMark',
   ].forEach(el);
   const sandbox: Record<string, unknown> = {
+    // P0-C1：搜索使用「已提交」值；测试里直接写提交值模拟防抖到期
+    commitNodeSearch: () => {},
     NODE_VISIBLE_ROWS: 12,
     scrollNodesToTop: () => {},
     state: {
@@ -292,6 +294,8 @@ describe('P0-B1/B2：搜索 / 筛选 / 排序后重算窗口', () => {
     const sc = els.get('nodesScroll')!;
     sc.scrollTop = rowH * 300;
     els.get('nodeSearch')!.value = 'NODE-01';
+    // P0-C1：输入本身不触发搜索，模拟防抖到期提交后才按结果集建窗口
+    (sandbox.state as { nodeSearchCommitted: string }).nodeSearchCommitted = 'NODE-01';
     (sandbox.renderNodesVirtual as () => void)();
     expect(els.get('nodeListCount')!.textContent).toBe('显示 100 个节点');
     expect(rowCount(els.get('nodesTableBody')!.innerHTML)).toBeLessThanOrEqual(24);
