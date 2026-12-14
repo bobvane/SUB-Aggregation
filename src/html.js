@@ -3587,7 +3587,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
 </script>
 <script>// ============ State ============
-let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null, nodeSearchCommitted: '' };
+let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null, nodeSearchCommitted: '', nodeViewDetached: false };
 
 const LIST_PREFS_KEY = 'sub-aggregation-list-view';
 function readListPrefs() {
@@ -4295,6 +4295,9 @@ async function logout() {
 
 // ============ Page Switching ============
 function switchPage(page) {
+  // P0-C2：离开节点页时清空动态行；切到节点页时按最新业务状态重建
+  const from = state.currentPage;
+  if (page !== 'nodes' && from === 'nodes' && page !== from) detachNodePage();
   state.currentPage = page;
   const sidebar = document.querySelector('.sidebar');
   const navToggle = document.getElementById('mobileNavToggle');
@@ -4313,7 +4316,8 @@ function switchPage(page) {
   if (page === 'dashboard') loadDashboard();
   if (page === 'subscribe') loadSubscriptions();
   if (page === 'nodes') {
-    if (state.nodeDirty && Array.isArray(state.nodes) && state.nodes.length) renderNodes();
+    if (state.nodeViewDetached) attachNodePage();
+    else if (state.nodeDirty && Array.isArray(state.nodes) && state.nodes.length) renderNodes();
     loadNodes();
   }
   if (page === 'output') loadOutput();
@@ -5787,6 +5791,7 @@ function emptyNodeView(tbody, empty) {
 }
 
 function renderNodesFull() {
+  if (state.nodeViewDetached) { state.nodeDirty = true; return; }
   updateSidebarBadges();
   applyNodeStats();
   applyNodeTipPref();
@@ -5810,6 +5815,7 @@ function renderNodesFull() {
 }
 
 function renderNodeWindow(desiredTop) {
+  if (state.nodeViewDetached) { state.nodeDirty = true; return; }
   const sc = document.getElementById('nodesScroll');
   const tbody = document.getElementById('nodesTableBody');
   const empty = document.getElementById('nodesEmpty');
@@ -5837,15 +5843,18 @@ function renderNodeWindow(desiredTop) {
 
 function scheduleNodeWindowRender() {
   if (NODE_RENDER_MODE !== 'virtual') return;
+  if (state.nodeViewDetached) return;
   if (nodeWindowRaf != null) return;
   const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
   nodeWindowRaf = raf(() => {
     nodeWindowRaf = null;
+    if (state.nodeViewDetached) { state.nodeDirty = true; return; }
     renderNodeWindow();
   });
 }
 
 function renderNodesVirtual() {
+  if (state.nodeViewDetached) { state.nodeDirty = true; return; }
   updateSidebarBadges();
   applyNodeStats();
   applyNodeTipPref();
@@ -5874,8 +5883,34 @@ function renderNodesVirtual() {
 }
 
 function renderNodes() {
+  if (state.nodeViewDetached) { state.nodeDirty = true; return; }
   if (NODE_RENDER_MODE === 'full') renderNodesFull();
   else renderNodesVirtual();
+}
+
+// ===== P0-C2：节点页面 DOM 生命周期（轻量） =====
+// 离开节点页只清空动态行（tbody），保留容器、工具条、统计、表头与自绘滚动条；
+// 业务数据（state.nodes / nodeHealth / 搜索、筛选、排序、锁定等）与 P0-A 缓存一概不动。
+function detachNodePage() {
+  if (state.nodeViewDetached) return;
+  if (nodeWindowRaf != null) {
+    const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
+    caf(nodeWindowRaf);
+    nodeWindowRaf = null;
+  }
+  const tbody = document.getElementById('nodesTableBody');
+  if (tbody) tbody.innerHTML = '';
+  state.nodeViewDetached = true;
+}
+
+/** 返回节点页：标记为已挂载并按当前业务状态重建（不清缓存，不重复绑定事件）。 */
+function attachNodePage() {
+  state.nodeViewDetached = false;
+  const tbody = document.getElementById('nodesTableBody');
+  if (!tbody) return false;
+  // 滚动条监听器仍绑在保留的 #nodesScroll 上，无需也不应重复绑定
+  renderNodes();
+  return true;
 }
 
 // ===== 输出国家组（自由多选，长期保存；空 = 不过滤） =====
