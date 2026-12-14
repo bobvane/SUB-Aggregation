@@ -592,6 +592,7 @@ export function createApp(deps: AppDeps): Hono {
         statusMachine: h?.statusMachine ?? null,
         score: h?.score ?? null,
         latency: h ? nodeLatencyMs(h) : null,
+        healthTimestamp: h?.timestamp ?? null,
         error: h?.error ?? null,
       };
     };

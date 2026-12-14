@@ -2216,7 +2216,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div class="atlas-subtitle">订阅与节点状态，一眼掌握。</div>
       </div>
       <div class="pagehead-actions">
-        <button class="btn" onclick="loadDashboard()">
+        <button class="btn" onclick="loadDashboard(true)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3.5-7.1"/><path d="M21 3v6h-6"/></svg>
           刷新
         </button>
@@ -2899,7 +2899,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <div class="st-hint" id="chainLabAvailability">正在加载…</div>
-        <button type="button" class="btn btn-sm" onclick="loadChainLab()">刷新数据</button>
+        <button type="button" class="btn btn-sm" onclick="loadChainLab(true)">刷新数据</button>
       </div>
     </div>
 
@@ -3551,7 +3551,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
 </script>
 <script>// ============ State ============
-let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null };
+let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null };
 
 const LIST_PREFS_KEY = 'sub-aggregation-list-view';
 function readListPrefs() {
@@ -3579,6 +3579,71 @@ function loadListPrefs() {
   }
   state.nodeLatencySort = document.getElementById('nodeSort')?.value === 'latency-asc' ? 'asc'
     : (document.getElementById('nodeSort')?.value === 'latency-desc' ? 'desc' : null);
+}
+
+// ============ Page load cache (P0-A) ============
+// 请求中复用 Promise；成功后按 TTL 缓存；失败在 finally 释放；force 可绕过缓存。
+const PAGE_TTL_MS = {
+  dashboard: 30_000,
+  subscribe: 30_000,
+  nodes: 15_000,
+  rules: 60_000,
+  output: 30_000,
+  settings: 60_000,
+  'settings-user': 60_000,
+  'home-lab': 30_000,
+  warp: 30_000,
+  'chain-lab': 15_000,
+  'catalog-status': 60_000,
+};
+const pageLoadState = Object.create(null);
+
+function pageLoadEntry(name) {
+  let entry = pageLoadState[name];
+  if (!entry) {
+    entry = pageLoadState[name] = { promise: null, loadedAt: 0, seq: 0, data: undefined };
+  }
+  return entry;
+}
+
+/** 数据发生变更后主动失效：下一次进入页面会重新加载。 */
+function invalidatePageLoad(name) {
+  const entry = pageLoadEntry(name);
+  entry.loadedAt = 0;
+  entry.data = undefined;
+  entry.seq++;
+}
+
+/**
+ * 页面加载统一入口。
+ * - 同一页面同一时刻只保留一个 in-flight Promise；
+ * - 成功且未过期时直接复用缓存；
+ * - force=true 会启动新请求，旧请求通过 seq 失效；
+ * - 任务返回 false 表示失败/被丢弃，不写入 loadedAt，允许重试。
+ */
+function withPageLoad(name, force, task) {
+  const entry = pageLoadEntry(name);
+  if (entry.promise && !force) return entry.promise;
+  const ttl = PAGE_TTL_MS[name] || 0;
+  if (!force && entry.loadedAt && Date.now() - entry.loadedAt < ttl) {
+    return Promise.resolve(entry.data);
+  }
+  if (force) entry.loadedAt = 0;
+  const seq = ++entry.seq;
+  const isCurrent = () => seq === entry.seq;
+  const p = (async () => {
+    const result = await task(isCurrent);
+    if (seq === entry.seq && result !== false) {
+      entry.loadedAt = Date.now();
+      entry.data = result;
+    }
+    return result;
+  })();
+  entry.promise = p;
+  p.finally(() => {
+    if (entry.promise === p) entry.promise = null;
+  }).catch(() => { /* 失败由调用方提示；finally 已释放，允许重试 */ });
+  return p;
 }
 
 // ============ 命令面板（⌘K / Ctrl+K） ============
@@ -4209,9 +4274,18 @@ function switchPage(page) {
   if (!state.authenticated) return;
   if (page === 'dashboard') loadDashboard();
   if (page === 'subscribe') loadSubscriptions();
-  if (page === 'nodes') loadNodes();
+  if (page === 'nodes') {
+    if (state.nodeDirty && Array.isArray(state.nodes) && state.nodes.length) renderNodes();
+    loadNodes();
+  }
   if (page === 'output') loadOutput();
-  if (page === 'rules') { loadRules(); ensureCatalogLoaded(); loadCatalogStatus(); }
+  if (page === 'rules') {
+    loadRules().finally(() => {
+      if (state.currentPage !== 'rules') return;
+      ensureCatalogLoaded();
+      loadCatalogStatus();
+    });
+  }
   if (page === 'settings') { loadSettings(); loadCurrentUsername(); }
   if (page === 'home-lab') loadHomeLab();
   if (page === 'warp') loadWarpLab();
@@ -4449,18 +4523,20 @@ function resetRulesExpanded() {
   saveRuleExpandedPrefs();
 }
 
-function loadRules() {
-  // 首次加载时从后端拉取规则大类 + 已保存的选择 + 自定义规则 + 整组开关，同时显示加载状态
-  const container = document.getElementById('rulesTree');
-  if (RULE_GROUPS.length === 0) {
-    container.innerHTML = '<div class="rules-loading">正在加载规则…</div>';
-    Promise.all([
-      fetch('/api/rules/groups').then(r => r.json()),
-      fetch('/api/rules/selection').then(r => r.json()),
-      fetch('/api/rules/custom').then(r => r.json()),
-      fetch('/api/rules/groups/disabled').then(r => r.json()),
-    ])
-      .then(([groupsRes, selRes, customRes, disabledRes]) => {
+function loadRules(force = false) {
+  return withPageLoad('rules', force, async (isCurrent) => {
+    // 首次加载时从后端拉取规则大类 + 已保存的选择 + 自定义规则 + 整组开关，同时显示加载状态
+    const container = document.getElementById('rulesTree');
+    if (RULE_GROUPS.length === 0) {
+      if (container) container.innerHTML = '<div class="rules-loading">正在加载规则…</div>';
+      try {
+        const [groupsRes, selRes, customRes, disabledRes] = await Promise.all([
+          fetch('/api/rules/groups').then(r => r.json()),
+          fetch('/api/rules/selection').then(r => r.json()),
+          fetch('/api/rules/custom').then(r => r.json()),
+          fetch('/api/rules/groups/disabled').then(r => r.json()),
+        ]);
+        if (!isCurrent()) return false;
         if (groupsRes.success && groupsRes.data && groupsRes.data.groups) {
           RULE_GROUPS = groupsRes.data.groups;
           window._customRules = (customRes.data?.rules || []).map(r => r.id);
@@ -4475,18 +4551,31 @@ function loadRules() {
               if (window._customRules.includes(id)) customSelected.add(id);
             });
           }
+          if (state.currentPage !== 'rules') {
+            invalidatePageLoad('rules');
+            return false;
+          }
           renderRulesTree();
           if (document.getElementById('catalogList')) searchCatalog();
-        } else {
+          return true;
+        }
+        if (container) container.innerHTML = '<div class="rules-loading" style="color:var(--bad)">规则数据加载失败</div>';
+        return false;
+      } catch {
+        if (container && state.currentPage === 'rules') {
           container.innerHTML = '<div class="rules-loading" style="color:var(--bad)">规则数据加载失败</div>';
         }
-      })
-      .catch(() => {
-        container.innerHTML = '<div class="rules-loading" style="color:var(--bad)">规则数据加载失败</div>';
-      });
-  } else {
+        return false;
+      }
+    }
+    if (!isCurrent()) return false;
+    if (state.currentPage !== 'rules') {
+      invalidatePageLoad('rules');
+      return false;
+    }
     renderRulesTree();
-  }
+    return true;
+  });
 }
 
 // ============ Dashboard ============
@@ -4688,30 +4777,41 @@ function renderDashboard(d, nodes) {
   }
 }
 
-async function loadDashboard() {
-  try {
-    // 首屏数据可能已随 bootstrap 一起返回，命中后不再重复请求
-    const prefetched = state.dashboardPrefetch;
-    state.dashboardPrefetch = null;
-    const d = prefetched || (await api('/dashboard')).data;
-    state.dashboardSummary = d;
-    // 延迟分布 / 地区分布 / 协议占比需要节点明细
-    let nodes = state.nodes;
-    if (!Array.isArray(nodes) || nodes.length === 0) {
-      try { const res = await api('/nodes'); nodes = res.data || []; state.nodes = nodes; } catch { nodes = []; }
-    }
-    renderDashboard(d, nodes);
-    updateSidebarBadges();
-  } catch { toast('加载仪表盘失败', 'error'); }
-  loadOperationLogs();
+function loadDashboard(force = false) {
+  return withPageLoad('dashboard', force, async (isCurrent) => {
+    try {
+      // 首屏数据可能已随 bootstrap 一起返回，命中后不再重复请求
+      const prefetched = state.dashboardPrefetch;
+      state.dashboardPrefetch = null;
+      const d = prefetched || (await api('/dashboard')).data;
+      if (!isCurrent()) return false;
+      state.dashboardSummary = d;
+      // 延迟分布 / 地区分布 / 协议占比需要节点明细
+      let nodes = state.nodes;
+      if (!Array.isArray(nodes) || nodes.length === 0) {
+        try { const res = await api('/nodes'); nodes = res.data || []; state.nodes = nodes; } catch { nodes = []; }
+      }
+      if (!isCurrent()) return false;
+      if (state.currentPage !== 'dashboard') {
+        invalidatePageLoad('dashboard');
+        return false;
+      }
+      renderDashboard(d, nodes);
+      updateSidebarBadges();
+      loadOperationLogs();
+      return true;
+    } catch { toast('加载仪表盘失败', 'error'); return false; }
+  });
 }
 
 // v2.32: 仪表盘「最近动态」时间线（操作日志，最近 10 条）
 async function loadOperationLogs() {
+  if (state.currentPage !== 'dashboard') return;
   const list = document.getElementById('opLogList');
   if (!list) return;
   try {
     const res = await api('/operation-log?limit=10');
+    if (state.currentPage !== 'dashboard') return;
     const logs = res.data || [];
     if (logs.length === 0) { list.innerHTML = '<div class="dash-empty">暂无动态</div>'; return; }
     list.innerHTML = '<ol class="timeline">' + logs.map((l) => {
@@ -4758,12 +4858,20 @@ async function clearOperationLogs() {
 // ============ Dashboard CF 请求统计（v2.18.0） ============
 
 // ============ Subscriptions ============
-async function loadSubscriptions() {
-  try {
-    const data = await api('/subscriptions');
-    state.subscriptions = data.data || [];
-    renderSubTable();
-  } catch { toast('加载订阅失败', 'error'); }
+function loadSubscriptions(force = false) {
+  return withPageLoad('subscribe', force, async (isCurrent) => {
+    try {
+      const data = await api('/subscriptions');
+      if (!isCurrent()) return false;
+      if (state.currentPage !== 'subscribe') {
+        invalidatePageLoad('subscribe');
+        return false;
+      }
+      state.subscriptions = data.data || [];
+      renderSubTable();
+      return true;
+    } catch { toast('加载订阅失败', 'error'); return false; }
+  });
 }
 
 const SUB_GRADS = [
@@ -4938,7 +5046,7 @@ async function addSub() {
     renderSubTable();
     toast(hadFilter ? '添加成功，已清除筛选显示新订阅' : '添加成功');
     // 后台再拉一次，确保拿到服务器最新数据（含其他字段）
-    setTimeout(loadSubscriptions, 800);
+    setTimeout(() => loadSubscriptions(true), 800);
   } catch (e) { toast('添加失败: ' + e.message, 'error'); }
 }
 
@@ -4979,7 +5087,7 @@ async function saveEditSub() {
     editingSubId = null;
     renderSubTable();
     // 后台校准一次，避免本地状态与服务器不一致
-    setTimeout(loadSubscriptions, 300);
+    setTimeout(() => loadSubscriptions(true), 300);
 
     if (!urlChanged) {
       toast('保存成功');
@@ -4996,10 +5104,10 @@ async function saveEditSub() {
       });
       toast('保存成功，已拉取最新节点');
       if (updated && updated.data) updateProgress(\`✅ 更新完成：\${updated.data.nodeCount ?? 0} 个节点\`);
-      await loadSubscriptions();
+      await loadSubscriptions(true);
     } catch (e) {
       toast('保存成功，但拉取节点失败: ' + e.message, 'error');
-      await loadSubscriptions();
+      await loadSubscriptions(true);
     }
   } catch (e) {
     toast('保存失败: ' + e.message, 'error');
@@ -5025,8 +5133,8 @@ async function updateSub(id) {
     });
     toast('更新成功');
     if (res && res.data) updateProgress(\`✅ 更新完成：\${res.data.nodeCount ?? 0} 个节点\`);
-    await loadSubscriptions();
-  } catch (e) { toast('更新失败: ' + e.message, 'error'); await loadSubscriptions(); }
+    await loadSubscriptions(true);
+  } catch (e) { toast('更新失败: ' + e.message, 'error'); await loadSubscriptions(true); }
   finally {
     const currentBtn = findButton();
     if (currentBtn) {
@@ -5041,7 +5149,7 @@ async function deleteSub(id) {
   try {
     await api('/subscriptions/' + id, { method: 'DELETE' });
     toast('删除成功');
-    loadSubscriptions();
+    loadSubscriptions(true);
   } catch (e) { toast('删除失败: ' + e.message, 'error'); }
 }
 
@@ -5059,61 +5167,80 @@ async function toggleSub(id) {
 }
 
 // ============ Nodes ============
-// v2.16.0：loadNodes 在途合并——同一时刻只允许一个 /nodes 请求在飞，后续调用复用同一 Promise，
-//           避免切页/刷新连点时并发打爆 KV（配合后端 filterUnlocatedServers 分批并发，节点列表秒开）
-let _loadNodesPromise = null;
-async function loadNodes(forceRefresh = false) {
-  if (!forceRefresh && _loadNodesPromise) return _loadNodesPromise;
-  const p = (async () => {
+function loadNodes(forceRefresh = false) {
+  return withPageLoad('nodes', forceRefresh, async (isCurrent) => {
     try {
       const res = await api('/nodes');
-      state.nodes = res.data || [];
-      // 显示去重统计
-      if (res.stats) {
-        const setStat = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v ?? 0); };
-        setStat('statsOriginal', res.stats.original);
-        setStat('statsDuplicates', res.stats.duplicates);
-        setStat('statsUnique', res.stats.unique);
-        setStat('statsGeoUnlocated', res.stats.geoUnlocated);
-        const geoEl = document.getElementById('statsGeoUnlocated');
-        if (geoEl) {
-          const geoNum = Number(res.stats.geoUnlocated || 0);
-          geoEl.classList.toggle('t-bad', geoNum > 0);
-          geoEl.classList.toggle('t-ok', geoNum === 0);
-        }
-        if (res.stats.dropLatencyMs) state.nodeDropLatency = res.stats.dropLatencyMs;
-      }
+      if (!isCurrent()) return false;
+      const data = res.data || [];
+      state.nodes = data;
+      state.nodeStats = res.stats || null;
+      if (res.stats?.dropLatencyMs) state.nodeDropLatency = res.stats.dropLatencyMs;
       if (Array.isArray(res.outputCountries)) {
         state.outputCountries = res.outputCountries;
-        updateCountryGroupButton();
+        if (state.currentPage === 'nodes') updateCountryGroupButton();
       }
-      // v2.32：并行拉健康快照（延迟/状态列数据源）。失败不阻断节点列表。
-      try {
-        const hr = await api('/nodes/health');
-        const map = {};
-        let last = 0;
-        for (const h of (hr.data || [])) {
-          map[h.fingerprint] = h;
-          if (h.timestamp > last) last = h.timestamp;
-        }
-        state.nodeHealth = map;
-        const el = document.getElementById('statsLastProbe');
-        if (el) el.textContent = last ? new Date(last).toLocaleString('zh-CN', { hour12: false }) : '未测活';
-      } catch { state.nodeHealth = {}; }
+      // 只把真实存在健康记录的节点放进 map：未探测节点不能产生 truthy 对象，
+      // 否则 latencyCell() 会把“未探测”误判为“超时”。
+      const map = {};
+      let last = 0;
+      for (const n of data) {
+        const hasHealth = n.healthStatus != null || n.healthTimestamp != null;
+        if (!hasHealth) continue;
+        map[n.fingerprint] = {
+          status: n.healthStatus,
+          score: n.score,
+          latency: n.latency,
+          timestamp: n.healthTimestamp,
+        };
+        const ts = Number(n.healthTimestamp);
+        if (Number.isFinite(ts) && ts > last) last = ts;
+      }
+      state.nodeHealth = map;
+      state.nodeLastProbe = last;
+      if (state.currentPage !== 'nodes') {
+        state.nodeDirty = true;
+        return true;
+      }
+      applyNodeStats();
       renderNodes();
-    } catch { toast('加载节点失败', 'error'); }
-    loadGeoPending();
-  })().finally(() => { _loadNodesPromise = null; });
-  _loadNodesPromise = p;
-  return p;
+      loadGeoPending();
+      return true;
+    } catch { toast('加载节点失败', 'error'); return false; }
+  });
+}
+
+/** 把最近一次 /nodes 统计写入节点页顶部（离开页面时不操作隐藏 DOM）。 */
+function applyNodeStats() {
+  if (state.currentPage !== 'nodes') return;
+  const stats = state.nodeStats;
+  if (stats) {
+    const setStat = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v ?? 0); };
+    setStat('statsOriginal', stats.original);
+    setStat('statsDuplicates', stats.duplicates);
+    setStat('statsUnique', stats.unique);
+    setStat('statsGeoUnlocated', stats.geoUnlocated);
+    const geoEl = document.getElementById('statsGeoUnlocated');
+    if (geoEl) {
+      const geoNum = Number(stats.geoUnlocated || 0);
+      geoEl.classList.toggle('t-bad', geoNum > 0);
+      geoEl.classList.toggle('t-ok', geoNum === 0);
+    }
+  }
+  const el = document.getElementById('statsLastProbe');
+  if (el) el.textContent = state.nodeLastProbe
+    ? new Date(state.nodeLastProbe).toLocaleString('zh-CN', { hour12: false })
+    : '未测活';
 }
 
 // 读取未识别国家码自动重试状态（v2.19.1）——连续重试 10 次后仍剩的 IP 显示提示横幅「建议检查节点正确性」
 async function loadGeoPending() {
+  if (state.currentPage !== 'nodes') return;
   const banner = document.getElementById('geoPendingBanner');
   if (!banner) return;
   try {
     const res = await api('/nodes/geo-pending');
+    if (state.currentPage !== 'nodes') return;
     const d = (res && res.data) || {};
     const unlocated = (d.unlocatedServers || []).filter(Boolean);
     const retryCount = d.retryCount || 0;
@@ -5226,7 +5353,7 @@ function protocolTagClass(protocol) {
 function nodeLatency(n) {
   if (n.latency != null) return n.latency;
   const h = state.nodeHealth[n.fingerprint];
-  return h ? (h.tlsLatency ?? h.tcpLatency) : null;
+  return h ? (h.latency ?? h.tlsLatency ?? h.tcpLatency ?? null) : null;
 }
 
 // 默认排序分组：0 锁定置顶 → 1 可进配置 → 2 地区未启用/手动移出 → 3 已抛弃
@@ -5441,7 +5568,9 @@ function bindNodeScrollbar() {
 
 function renderNodes() {
   updateSidebarBadges();
+  applyNodeStats();
   applyNodeTipPref();
+  state.nodeDirty = false;
   const tbody = document.getElementById('nodesTableBody');
   const empty = document.getElementById('nodesEmpty');
   if (!tbody) return;
@@ -5566,6 +5695,7 @@ function renderNodes() {
   bindNodeScrollbar();
   syncNodeScrollMetrics();
   syncNodeScrollbar();
+  state.nodeDirty = false;
 }
 
 // ===== 输出国家组（自由多选，长期保存；空 = 不过滤） =====
@@ -5889,11 +6019,19 @@ function outputUrlOf(key) {
   return \`\${window.location.origin}/sub/\${key}/\${subKey}\`;
 }
 
-function loadOutput() {
-  renderOutputFormats();
-  renderOutputUrls();
-  loadSubKey();
-  loadOutputStatus();
+function loadOutput(force = false) {
+  return withPageLoad('output', force, async (isCurrent) => {
+    if (state.currentPage !== 'output') return false;
+    renderOutputFormats();
+    renderOutputUrls();
+    if (!subKey) {
+      await loadSubKey();
+      if (!isCurrent()) return false;
+    }
+    await loadOutputStatus();
+    if (!isCurrent()) return false;
+    return true;
+  });
 }
 
 /**
@@ -5905,6 +6043,7 @@ async function loadOutputStatus() {
   const setNum = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
   try {
     const r = await api('/output/status');
+    if (state.currentPage !== 'output') return;
     const d = (r && r.data) || {};
     const n = d.nodes || {};
     const ex = n.excluded || {};
@@ -6054,9 +6193,11 @@ async function loadSubKey() {
     const data = await api('/sub-key');
     subKey = data.data?.key || '';
     if (!subKey) toast('未获取到订阅密钥，请重新登录', 'error');
+    if (state.currentPage !== 'output') return;
   } catch {
     subKey = '';
     toast('无法获取订阅链接，请重新登录', 'error');
+    return;
   }
   refreshOutputUrlViews();
 }
@@ -6458,49 +6599,57 @@ function currentProxyFormValues() {
   };
 }
 
-async function loadSettings() {
-  bindSettingsControls();
-  initSubUpdateControls();
-  try {
-    const data = await api('/settings');
-    const d = data.data || {};
-    document.getElementById('settingAppName').value = d.app_name || '';
-    const legacyInterval = Number(d.sub_update_interval);
-    const legacyUsable = Number.isFinite(legacyInterval) && legacyInterval > 0
-      ? Math.min(legacyInterval, 12)
-      : null;
-    const enabledEl = document.getElementById('settingSubUpdateEnabled');
-    if (enabledEl) {
-      enabledEl.checked = d.sub_update_enabled !== undefined
-        ? d.sub_update_enabled !== false
-        : (Number.isFinite(legacyInterval) ? legacyInterval !== 0 : true);
-    }
-    document.getElementById('settingSubUpdateDayInterval').value = String(d.sub_update_day_interval ?? legacyUsable ?? 2);
-    document.getElementById('settingSubUpdateNightInterval').value = String(d.sub_update_night_interval ?? legacyUsable ?? 6);
-    document.getElementById('settingSubUpdateTimezone').value = d.sub_update_timezone || 'Asia/Shanghai';
-    document.getElementById('settingNodeDropLatency').value = String(d.core_drop_latency_ms ?? 3000);
-    const coreUrlsEl = document.getElementById('settingCoreTestUrls');
-    if (coreUrlsEl) {
-      const urls = Array.isArray(d.core_test_urls) ? d.core_test_urls : [];
-      coreUrlsEl.value = urls.join('\\n');
-    }
-    syncSettingsSliders();
+function loadSettings(force = false) {
+  return withPageLoad('settings', force, async (isCurrent) => {
+    bindSettingsControls();
+    initSubUpdateControls();
+    try {
+      const data = await api('/settings');
+      if (!isCurrent()) return false;
+      const d = data.data || {};
+      document.getElementById('settingAppName').value = d.app_name || '';
+      const legacyInterval = Number(d.sub_update_interval);
+      const legacyUsable = Number.isFinite(legacyInterval) && legacyInterval > 0
+        ? Math.min(legacyInterval, 12)
+        : null;
+      const enabledEl = document.getElementById('settingSubUpdateEnabled');
+      if (enabledEl) {
+        enabledEl.checked = d.sub_update_enabled !== undefined
+          ? d.sub_update_enabled !== false
+          : (Number.isFinite(legacyInterval) ? legacyInterval !== 0 : true);
+      }
+      document.getElementById('settingSubUpdateDayInterval').value = String(d.sub_update_day_interval ?? legacyUsable ?? 2);
+      document.getElementById('settingSubUpdateNightInterval').value = String(d.sub_update_night_interval ?? legacyUsable ?? 6);
+      document.getElementById('settingSubUpdateTimezone').value = d.sub_update_timezone || 'Asia/Shanghai';
+      document.getElementById('settingNodeDropLatency').value = String(d.core_drop_latency_ms ?? 3000);
+      const coreUrlsEl = document.getElementById('settingCoreTestUrls');
+      if (coreUrlsEl) {
+        const urls = Array.isArray(d.core_test_urls) ? d.core_test_urls : [];
+        coreUrlsEl.value = urls.join('\\n');
+      }
+      syncSettingsSliders();
 
-    // 节点清单、bypass 预设等元数据由后端下发，避免前后端各写一份漂移
-    if (d.proxy_meta) proxyMeta = d.proxy_meta;
-    applyProxyUrlToForm(d.proxy_url || '');
-    document.getElementById('settingProxyBypass').value = d.proxy_bypass || '';
-    renderProxyTargets(d.proxy_targets || {});
-    renderBypassPresets();
-    const hint = document.getElementById('bypassHint');
-    if (hint && proxyMeta.bypassDefaults) {
-      hint.title = \`内置默认（始终生效）：\${proxyMeta.bypassDefaults}\`;
+      // 节点清单、bypass 预设等元数据由后端下发，避免前后端各写一份漂移
+      if (d.proxy_meta) proxyMeta = d.proxy_meta;
+      applyProxyUrlToForm(d.proxy_url || '');
+      document.getElementById('settingProxyBypass').value = d.proxy_bypass || '';
+      renderProxyTargets(d.proxy_targets || {});
+      renderBypassPresets();
+      const hint = document.getElementById('bypassHint');
+      if (hint && proxyMeta.bypassDefaults) {
+        hint.title = \`内置默认（始终生效）：\${proxyMeta.bypassDefaults}\`;
+      }
+      proxyFormSnapshot = currentProxyFormValues();
+    } catch { return false; }
+    if (!isCurrent()) return false;
+    if (state.currentPage !== 'settings') {
+      // 请求期间已离开：下次进入必须重新加载，不能永久缓存半成品状态。
+      invalidatePageLoad('settings');
+      return false;
     }
-    proxyFormSnapshot = currentProxyFormValues();
-  } catch {}
-  loadCoreStatus();
-  loadCatalogStatus();
-  searchCatalog(); // 默认显示前 100 个分类
+    loadCoreStatus();
+    return true;
+  });
 }
 
 // ===== 测速核心（mihomo） =====
@@ -6594,19 +6743,28 @@ function fmtHomeLabTime(ts) {
   }
 }
 
-async function loadHomeLab() {
-  try {
-    const res = await api('/home-lab/status');
-    const d = (res && res.data) || {};
-    homeLabState = {
-      settings: d.settings || null,
-      nodes: Array.isArray(d.nodes) ? d.nodes : [],
-      defaults: d.defaults || null,
-    };
-    renderHomeLab();
-  } catch (e) {
-    toast('加载家宽实验失败：' + ((e && e.message) || '未知错误'), 'error');
-  }
+function loadHomeLab(force = false) {
+  return withPageLoad('home-lab', force, async (isCurrent) => {
+    try {
+      const res = await api('/home-lab/status');
+      if (!isCurrent()) return false;
+      const d = (res && res.data) || {};
+      homeLabState = {
+        settings: d.settings || null,
+        nodes: Array.isArray(d.nodes) ? d.nodes : [],
+        defaults: d.defaults || null,
+      };
+      if (state.currentPage !== 'home-lab') {
+        invalidatePageLoad('home-lab');
+        return false;
+      }
+      renderHomeLab();
+      return true;
+    } catch (e) {
+      toast('加载家宽实验失败：' + ((e && e.message) || '未知错误'), 'error');
+      return false;
+    }
+  });
 }
 
 function renderHomeLab() {
@@ -6786,7 +6944,7 @@ async function saveHomeLabSettings() {
     toast('家宽实验设置已保存');
   } catch (e) {
     toast('保存失败：' + ((e && e.message) || '未知错误'), 'error');
-    await loadHomeLab();
+    await loadHomeLab(true);
   }
 }
 
@@ -6802,10 +6960,10 @@ async function fetchHomeLab() {
     toast(
       \`拉取完成：\${d.parsed || 0} 个中继（住宅 \${d.residential || 0} · 疑似 \${d.likelyResidential || 0} · 机房 \${d.datacenter || 0}）\`
     );
-    await loadHomeLab();
+    await loadHomeLab(true);
   } catch (e) {
     toast('拉取失败：' + ((e && e.message) || '未知错误'), 'error');
-    await loadHomeLab();
+    await loadHomeLab(true);
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -6923,7 +7081,7 @@ async function pollHomeLabTunnelTest(jobId) {
   homeLabTunnelJobId = null;
   const btn = document.getElementById('homeLabTunnelBtn');
   if (btn) { btn.disabled = false; btn.textContent = '测试当前列表隧道'; }
-  await loadHomeLab();
+  await loadHomeLab(true);
 }
 
 async function cancelHomeLabTunnelTest() {
@@ -7059,10 +7217,10 @@ async function testAllHomeLab() {
       total += d.total || 0;
     }
     toast(\`端口测试完成：\${reachable}/\${total} 可达\`);
-    await loadHomeLab();
+    await loadHomeLab(true);
   } catch (e) {
     toast('测试失败：' + ((e && e.message) || '未知错误'), 'error');
-    await loadHomeLab();
+    await loadHomeLab(true);
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -7077,7 +7235,7 @@ async function clearHomeLab() {
     await api('/home-lab/clear', { method: 'POST' });
     toast('家宽实验数据已清除');
     homeLabState = { settings: null, nodes: [], defaults: homeLabState.defaults };
-    await loadHomeLab();
+    await loadHomeLab(true);
   } catch (e) {
     toast('清除失败：' + ((e && e.message) || '未知错误'), 'error');
   }
@@ -7107,41 +7265,50 @@ function cancelActiveLabTask() {
 
 const warpSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function loadWarpLab() {
+function loadWarpLab(force = false) {
   if (!warpScanInputsBound) {
     warpScanInputsBound = true;
     bindWarpScanInputs();
   }
-  try {
-    const res = await api('/warp-lab/status');
-    const d = (res && res.data) || {};
-    warpLabState = {
-      registered: !!d.registered,
-      account: d.account || null,
-      nodes: Array.isArray(d.nodes) ? d.nodes : [],
-      defaults: d.defaults || {},
-      lastScan: d.lastScan || null,
-    };
+  return withPageLoad('warp', force, async (isCurrent) => {
     try {
-      const stored = (localStorage.getItem(WARP_SNI_STORAGE_KEY) || '').trim();
-      const legacy = Array.isArray(warpLabState.defaults.legacySnis)
-        ? warpLabState.defaults.legacySnis
-        : ['consumer-masque.cloudflareclient.com'];
-      if (stored && legacy.includes(stored)) {
-        // 旧版默认值已不再推荐；升级后自动回到新的推荐值。
-        localStorage.removeItem(WARP_SNI_STORAGE_KEY);
+      const res = await api('/warp-lab/status');
+      if (!isCurrent()) return false;
+      const d = (res && res.data) || {};
+      warpLabState = {
+        registered: !!d.registered,
+        account: d.account || null,
+        nodes: Array.isArray(d.nodes) ? d.nodes : [],
+        defaults: d.defaults || {},
+        lastScan: d.lastScan || null,
+      };
+      try {
+        const stored = (localStorage.getItem(WARP_SNI_STORAGE_KEY) || '').trim();
+        const legacy = Array.isArray(warpLabState.defaults.legacySnis)
+          ? warpLabState.defaults.legacySnis
+          : ['consumer-masque.cloudflareclient.com'];
+        if (stored && legacy.includes(stored)) {
+          // 旧版默认值已不再推荐；升级后自动回到新的推荐值。
+          localStorage.removeItem(WARP_SNI_STORAGE_KEY);
+          warpLabSni = '';
+        } else {
+          warpLabSni = stored;
+        }
+      } catch {
         warpLabSni = '';
-      } else {
-        warpLabSni = stored;
       }
-    } catch {
-      warpLabSni = '';
+      if (!warpLabSni) warpLabSni = (warpLabState.defaults.sni || '').trim();
+      if (state.currentPage !== 'warp') {
+        invalidatePageLoad('warp');
+        return false;
+      }
+      renderWarpLab();
+      return true;
+    } catch (e) {
+      toast('加载 WARP 实验页失败：' + ((e && e.message) || '未知错误'), 'error');
+      return false;
     }
-    if (!warpLabSni) warpLabSni = (warpLabState.defaults.sni || '').trim();
-    renderWarpLab();
-  } catch (e) {
-    toast('加载 WARP 实验页失败：' + ((e && e.message) || '未知错误'), 'error');
-  }
+  });
 }
 
 function renderWarpLab() {
@@ -7646,7 +7813,7 @@ async function registerWarpLab() {
   try {
     await api('/warp-lab/register', { method: 'POST', timeout: 90000 });
     toast('WARP MASQUE 设备已注册');
-    await loadWarpLab();
+    await loadWarpLab(true);
   } catch (e) {
     toast('注册失败：' + ((e && e.message) || '未知错误'), 'error');
   } finally {
@@ -7660,7 +7827,7 @@ async function clearWarpLab() {
     await api('/warp-lab/clear', { method: 'POST' });
     toast('WARP 实验数据已清除');
     warpLabState.lastScan = null;
-    await loadWarpLab();
+    await loadWarpLab(true);
   } catch (e) {
     toast('清除失败：' + ((e && e.message) || '未知错误'), 'error');
   }
@@ -7714,6 +7881,8 @@ let chainShowLastTest = true;
 
 let chainLabRefreshBound = false;
 let chainLabLoading = false;
+let chainLabLoadedAt = 0;
+let _loadChainLabPromise = null;
 function bindChainLabRefresh() {
   if (chainLabRefreshBound) return;
   chainLabRefreshBound = true;
@@ -7725,7 +7894,22 @@ function bindChainLabRefresh() {
   });
 }
 
-async function loadChainLab() {
+function loadChainLab(force = false) {
+  if (_loadChainLabPromise) return _loadChainLabPromise;
+  if (!force && chainLabLoadedAt && Date.now() - chainLabLoadedAt < PAGE_TTL_MS['chain-lab']) {
+    return Promise.resolve();
+  }
+  const p = loadChainLabNow().then((ok) => {
+    if (ok !== false) chainLabLoadedAt = Date.now();
+    return ok;
+  }).finally(() => {
+    if (_loadChainLabPromise === p) _loadChainLabPromise = null;
+  });
+  _loadChainLabPromise = p;
+  return p;
+}
+
+async function loadChainLabNow() {
   if (chainLabLoading) return;
   chainLabLoading = true;
   bindChainLabRefresh();
@@ -7798,8 +7982,10 @@ async function loadChainLab() {
     chainShowLastTest = true;
     chainHomeSelected = new Set([...chainHomeSelected].filter((id) => homeIds.has(id)));
     renderChainLab();
+    return true;
   } catch (e) {
     toast('加载链式实验失败：' + ((e && e.message) || '未知错误'), 'error');
+    return false;
   } finally {
     chainLabLoading = false;
   }
@@ -8358,7 +8544,7 @@ async function generateWarpFromScan() {
     });
     const nodes = res && res.data && res.data.nodes;
     toast(\`已从扫描结果生成 \${Array.isArray(nodes) ? nodes.length : 0} 个 WARP 节点\`);
-    await loadChainLab();
+    await loadChainLab(true);
   } catch (e) {
     toast('生成 WARP 节点失败：' + ((e && e.message) || '未知错误'), 'error');
   } finally {
@@ -8666,15 +8852,23 @@ function updatePasswordStrength() {
   if (tip) tip.hidden = !mismatch;
 }
 
-async function loadCurrentUsername() {
-  try {
-    const res = await api('/auth/username');
-    const name = res.data?.username || 'admin';
-    const el = document.getElementById('currentUsername');
-    if (el) el.textContent = name;
-    const avatar = document.getElementById('stAvatar');
-    if (avatar) avatar.textContent = String(name).charAt(0) || 'A';
-  } catch {}
+function loadCurrentUsername(force = false) {
+  return withPageLoad('settings-user', force, async (isCurrent) => {
+    try {
+      const res = await api('/auth/username');
+      if (!isCurrent()) return false;
+      if (state.currentPage !== 'settings') {
+        invalidatePageLoad('settings-user');
+        return false;
+      }
+      const name = res.data?.username || 'admin';
+      const el = document.getElementById('currentUsername');
+      if (el) el.textContent = name;
+      const avatar = document.getElementById('stAvatar');
+      if (avatar) avatar.textContent = String(name).charAt(0) || 'A';
+      return true;
+    } catch { return false; }
+  });
 }
 
 async function changeUsername() {
@@ -8686,7 +8880,7 @@ async function changeUsername() {
     toast('用户名修改成功，下次登录使用新用户名');
     document.getElementById('settingNewUsername').value = '';
     document.getElementById('settingUsernamePassword').value = '';
-    loadCurrentUsername();
+    loadCurrentUsername(true);
   } catch (e) { toast('修改失败: ' + e.message, 'error'); }
 }
 
@@ -8707,26 +8901,35 @@ async function changePassword() {
 // ============ 规则库管理（设置页） ============
 
 /** 加载目录状态（更新时间/总数） */
-async function loadCatalogStatus() {
-  const statusEl = document.getElementById('catalogStatus');
-  if (!statusEl) return;
-  try {
-    const res = await api('/rules/catalog/meta');
-    const meta = res.data?.meta || {};
-    if (meta.status === 'never') {
-      statusEl.innerHTML = '<span class="rl-dot" style="background:var(--warn);box-shadow:0 0 8px var(--warn)"></span>尚未同步过规则库 · 点击「立即刷新」开始同步';
-      return;
+function loadCatalogStatus(force = false) {
+  return withPageLoad('catalog-status', force, async (isCurrent) => {
+    const statusEl = document.getElementById('catalogStatus');
+    if (!statusEl) return false;
+    try {
+      const res = await api('/rules/catalog/meta');
+      if (!isCurrent()) return false;
+      if (state.currentPage !== 'rules') {
+        invalidatePageLoad('catalog-status');
+        return false;
+      }
+      const meta = res.data?.meta || {};
+      if (meta.status === 'never') {
+        statusEl.innerHTML = '<span class="rl-dot" style="background:var(--warn);box-shadow:0 0 8px var(--warn)"></span>尚未同步过规则库 · 点击「立即刷新」开始同步';
+        return true;
+      }
+      const stale = meta.status === 'stale';
+      const total = meta.total ?? 0;
+      const when = meta.fetchedAt ? new Date(meta.fetchedAt).toLocaleString('zh-CN', { hour12: false }) : '未知';
+      statusEl.innerHTML = \`<span class="rl-dot"\${stale ? ' style="background:var(--warn);box-shadow:0 0 8px var(--warn)"' : ''}></span>\`
+        + (stale ? '数据已过期 · ' : '已同步 · ')
+        + \`共 \${total} 个分类 · \${escHtml(when)}\`
+        + (meta.lastError ? \` · <span style="color:var(--bad)">上次错误：\${escHtml(meta.lastError)}</span>\` : '');
+      return true;
+    } catch {
+      if (state.currentPage === 'rules' && statusEl) statusEl.innerHTML = '加载规则库状态失败';
+      return false;
     }
-    const stale = meta.status === 'stale';
-    const total = meta.total ?? 0;
-    const when = meta.fetchedAt ? new Date(meta.fetchedAt).toLocaleString('zh-CN', { hour12: false }) : '未知';
-    statusEl.innerHTML = \`<span class="rl-dot"\${stale ? ' style="background:var(--warn);box-shadow:0 0 8px var(--warn)"' : ''}></span>\`
-      + (stale ? '数据已过期 · ' : '已同步 · ')
-      + \`共 \${total} 个分类 · \${escHtml(when)}\`
-      + (meta.lastError ? \` · <span style="color:var(--bad)">上次错误：\${escHtml(meta.lastError)}</span>\` : '');
-  } catch {
-    statusEl.innerHTML = '加载规则库状态失败';
-  }
+  });
 }
 
 /** 手动刷新规则库 */
@@ -8740,8 +8943,9 @@ async function refreshCatalog() {
     if (res.success) {
       const removedCount = (res.data?.removed || []).length;
       toast(removedCount > 0 ? \`规则库刷新完成，本次移除 \${removedCount} 条失效规则\` : '规则库刷新完成');
-      loadCatalogStatus();
+      loadCatalogStatus(true);
       catalogAll = [];
+      catalogOptionsLoaded = false;
       const searchEl = document.getElementById('catalogSearch');
       if (searchEl && searchEl.value) debouncedSearchCatalog();
       else searchCatalog();
@@ -8758,6 +8962,7 @@ async function refreshCatalog() {
 
 // ============ 规则库（设置页） ============
 let catalogAll = [];      // 全量分类清单（实际条数以「共 N 个分类」为准，会随上游同步增长）
+let catalogOptionsLoaded = false; // 分组下拉 + 分类总数只加载一次
 let catalogSearchTimer = null;
 let catalogType = '';     // 当前分类筛选：'' | 'aggregate' | 'site' | 'tld'
 let addRuleGroupOptions = []; // 目标分组下拉选项
@@ -8780,20 +8985,22 @@ function clearCatalogSearch() {
 
 // 首次进入设置页时加载 catalog 和分组下拉（只加载一次，后续复用）
 async function ensureCatalogLoaded() {
+  if (catalogOptionsLoaded) return;
   try {
-    if (catalogAll.length === 0) {
-      const groupsRes = await api('/rules/groups');
-      const groups = groupsRes.data?.groups || [];
-      // 缓存分组下拉选项
-      addRuleGroupOptions = groups.map(g => ({ key: g.key, name: g.icon + ' ' + g.name }));
-      // 加载 catalog 元信息（数量）
-      const catRes = await api('/rules/catalog?limit=1');
-      const total = catRes.data?.meta?.total ?? 0;
-      document.getElementById('catalogCount').textContent = total ? \`共 \${total} 个分类\` : '';
-      // 预填分组下拉
-      const sel = document.getElementById('addRuleGroup');
-      sel.innerHTML = addRuleGroupOptions.map(o => \`<option value="\${escHtml(o.key)}">\${escHtml(o.name)}</option>\`).join('');
-    }
+    const groups = RULE_GROUPS.length
+      ? RULE_GROUPS
+      : ((await api('/rules/groups')).data?.groups || []);
+    // 缓存分组下拉选项
+    addRuleGroupOptions = groups.map(g => ({ key: g.key, name: g.icon + ' ' + g.name }));
+    // 加载 catalog 元信息（数量）
+    const catRes = await api('/rules/catalog?limit=1');
+    const total = catRes.data?.meta?.total ?? 0;
+    const countEl = document.getElementById('catalogCount');
+    if (countEl) countEl.textContent = total ? \`共 \${total} 个分类\` : '';
+    // 预填分组下拉
+    const sel = document.getElementById('addRuleGroup');
+    if (sel) sel.innerHTML = addRuleGroupOptions.map(o => \`<option value="\${escHtml(o.key)}">\${escHtml(o.name)}</option>\`).join('');
+    catalogOptionsLoaded = true;
   } catch { /* catalog 加载失败静默，搜索时会再尝试 */ }
 }
 
@@ -9009,9 +9216,10 @@ window.addEventListener('DOMContentLoaded', async () => {
 
 window.addEventListener('hashchange', () => {
   const page = window.location.hash.replace('#', '') || 'dashboard';
-  if (['dashboard','subscribe','nodes','rules','output','settings'].includes(page)) {
-    switchPage(page);
-  }
+  if (!['dashboard','subscribe','nodes','rules','output','settings','home-lab','warp','chain-lab'].includes(page)) return;
+  // switchPage() 在设置 hash 之前已经更新 currentPage；同一次导航不要重复加载。
+  if (state.currentPage === page) return;
+  switchPage(page);
 });
 </script>
 </body>

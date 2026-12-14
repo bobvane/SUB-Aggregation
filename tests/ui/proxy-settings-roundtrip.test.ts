@@ -124,6 +124,9 @@ function createHarness(payload: SettingsPayload) {
     // vm 的新 context 只有 ECMAScript 内建，URL 需要显式注入
     URL,
     Intl,
+    state: { currentPage: 'settings' },
+    // 设置页的单测不关心页面缓存；给 loadSettings 提供同签名直通实现。
+    withPageLoad: async (_name: string, _force: boolean, task: (isCurrent: () => boolean) => Promise<unknown>) => task(() => true),
     document: {
       title: '',
       getElementById: (id: string) => elements[id] ?? null,
