@@ -1481,7 +1481,7 @@ tbody tr:hover { background: var(--surface2); }
 /* 节点表不分页：视窗固定为 12 个节点的高度（表头 + 12 行），滚轮滚动 + 右侧指示块拖拽。
    行高与表头高由 JS 首次渲染后校准并写进这两个变量，避免字体加载、副标题
    （已锁定 / 已移出配置）把基准撑高导致视窗高度跳动。 */
-.nd-table-card { position: relative; --nd-head-h: 46px; --nd-row-h: 83px; padding: 0; margin: 0; overflow: hidden; }
+.nd-table-card { position: relative; --nd-head-h: 46px; --nd-row-h: 64px; padding: 0; margin: 0; overflow: hidden; }
 .nd-table-scroll {
   border-radius: 0;
   height: calc(var(--nd-head-h) + var(--nd-rows, 12) * var(--nd-row-h));
@@ -1509,7 +1509,15 @@ tbody tr:hover { background: var(--surface2); }
 .nd-table-card.is-empty .nd-table-scroll { height: auto; }
 .nd-table-card.is-empty .nd-scroll-rail { display: none; }
 
-#nodesTable.nd-table { min-width: 960px; font-size: 14px; }
+#nodesTable.nd-table { width: 100%; min-width: 1160px; table-layout: fixed; font-size: 14px; }
+/* P0-B2：固定列宽，保证名称/地址省略与虚拟滚动窗口列宽稳定 */
+#nodesTable .nd-col-name { width: 15%; }
+#nodesTable .nd-col-proto { width: 9%; }
+#nodesTable .nd-col-addr { width: 16.5%; }
+#nodesTable .nd-col-tls { width: 4%; }
+#nodesTable .nd-col-lat { width: 14.5%; }
+#nodesTable .nd-col-status { width: 15%; }
+#nodesTable .nd-col-ops { width: 26.5%; }
 #nodesTable.nd-table thead th {
   padding: 14px 12px; text-align: left;
   font-size: 11px; font-weight: 500; letter-spacing: .05em;
@@ -1529,8 +1537,11 @@ tbody tr:hover { background: var(--surface2); }
 
 #nodesTable.nd-table tbody td {
   padding: 12px; font-size: 14px !important; vertical-align: middle;
+  line-height: 1.4;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
 }
+/* P0-B2：所有数据行使用与 JS 虚拟滚动完全一致的固定高度 */
+#nodesTable.nd-table tbody tr:not(.nd-spacer) { height: var(--nd-row-h); }
 #nodesTable.nd-table tbody tr:last-child td { border-bottom: 0; }
 #nodesTable.nd-table tbody tr:hover { background: color-mix(in srgb, var(--surface2) 50%, transparent); }
 #nodesTable.nd-table tbody tr.is-faded { opacity: .6; }
@@ -1540,18 +1551,20 @@ tbody tr:hover { background: var(--surface2); }
 #nodesTable.nd-table tbody tr.nd-spacer:hover { background: transparent; opacity: 1; }
 #nodesTable.nd-table tbody tr.nd-spacer td { padding: 0; border: 0; }
 
-.nd-nm { display: flex; align-items: center; gap: 12px; }
+.nd-nm { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.nd-nm > div { min-width: 0; flex: 1 1 auto; }
 .nd-flag {
   display: grid; place-items: center; width: 36px; height: 36px; flex: none;
   border-radius: 12px; background: var(--surface2); font-size: 18px; line-height: 1;
 }
-.nd-nm-name { font-size: 14px; font-weight: 500; color: var(--fg); line-height: 1.35; }
+.nd-nm-name { font-size: 14px; font-weight: 500; color: var(--fg); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nd-nm-sub { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 11px; line-height: 1.4; white-space: nowrap; }
 .nd-nm-sub.is-violet { color: var(--violet); }
 .nd-nm-sub.is-muted { color: var(--muted); }
 
-.nd-addr { font-family: var(--font-mono); font-size: 12px; color: var(--muted); word-break: break-all; }
-.nd-addr span { color: color-mix(in srgb, var(--fg) 50%, transparent); }
+.nd-addr { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.nd-addr-text { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-addr .nd-port { color: color-mix(in srgb, var(--fg) 50%, transparent); }
 
 .nd-tls { display: inline-flex; color: var(--ok); }
 .nd-tls-na { color: var(--muted); font-size: 13px; }
@@ -1565,8 +1578,14 @@ tbody tr:hover { background: var(--surface2); }
 .nd-lat-timeout { font-size: 14px; font-weight: 500; color: var(--bad); }
 
 .nd-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 节点列表：状态徽标固定单行，禁止撑高数据行；超出时在单元格内横向滚动，仍可查看全部状态 */
+#nodesTable .nd-badges { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#nodesTable .nd-badges::-webkit-scrollbar { display: none; }
+#nodesTable .tag { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 
 .nd-ops { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+/* 固定列宽下收窄 1px 间距，确保五个操作按钮完整落在操作列内 */
+#nodesTable .nd-ops { gap: 5px; }
 .nd-ibtn {
   display: grid; place-items: center; width: 32px; height: 32px; flex: none;
   padding: 0; border: 0; border-radius: 8px; background: transparent;
@@ -2456,6 +2475,15 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
     <div class="card nd-table-card fade-up">
       <div class="table-scroll nd-table-scroll" id="nodesScroll"><table id="nodesTable" class="nd-table">
+        <colgroup>
+          <col class="nd-col-name">
+          <col class="nd-col-proto">
+          <col class="nd-col-addr">
+          <col class="nd-col-tls">
+          <col class="nd-col-lat">
+          <col class="nd-col-status">
+          <col class="nd-col-ops">
+        </colgroup>
         <thead><tr>
           <th class="nd-c1">名称</th>
           <th>协议</th>
@@ -5484,30 +5512,20 @@ function latencyCell(n) {
     + \`<span class="nd-lat-num" style="color:\${c}">\${l}<i>ms</i></span></div>\`;
 }
 
-// 视窗校准：把表头高度与「标准行高」（没有副标题的行）写进 .nd-table-card 的
-// CSS 变量，表格高度 = 表头 + 12 行。只在数值变化超过 0.5px 时写入，避免反复重排。
+// 视窗校准：表头高度按实际测量写入；数据行高由 P0-B2 固定值统一驱动，
+// 不再从 DOM 行反推，避免 CSS 与虚拟滚动使用两套近似高度。
 function syncNodeScrollMetrics() {
   const card = document.querySelector('.nd-table-card');
   const table = document.getElementById('nodesTable');
   if (!card || !table) return;
   card.style.setProperty('--nd-rows', String(NODE_VISIBLE_ROWS));
+  card.style.setProperty('--nd-row-h', NODE_ROW_H + 'px');
   const thead = table.querySelector('thead');
   if (thead) {
     const h = +thead.getBoundingClientRect().height.toFixed(2);
     if (h > 0 && Math.abs(h - (+card.dataset.headH || 0)) > 0.5) {
       card.style.setProperty('--nd-head-h', h + 'px');
       card.dataset.headH = String(h);
-    }
-  }
-  const rows = [...table.querySelectorAll('tbody tr')].filter((tr) => !tr.classList.contains('nd-spacer'));
-  // 虚拟滚动窗口里可能整屏都是带副标题（锁定/移出）的高行；此时保留上一次
-  // 测得的普通行高，避免窗口切换时容器高度抖动。首次渲染才退回第一行。
-  const plain = rows.find((tr) => !tr.querySelector('.nd-nm-sub')) || (card.dataset.rowH ? null : rows[0]);
-  if (plain) {
-    const h = +plain.getBoundingClientRect().height.toFixed(2);
-    if (h > 0 && Math.abs(h - (+card.dataset.rowH || 0)) > 0.5) {
-      card.style.setProperty('--nd-row-h', h + 'px');
-      card.dataset.rowH = String(h);
     }
   }
 }
@@ -5579,9 +5597,10 @@ function bindNodeScrollbar() {
   });
 }
 
-// ===== 节点列表：P0-B1 虚拟滚动（临时固定行高） =====
-// 注意：B1 的 68px 仅用于验证窗口算法；B2 才会实施 A1-N 正式行高。
-const NODE_VIRTUAL_ROW_H = 68;
+// ===== 节点列表：P0-B1 虚拟滚动 + P0-B2 固定行高 =====
+// 64px 是 B2 的固定数据行高：CSS var --nd-row-h 与虚拟滚动、spacer 共用此值。
+const NODE_ROW_H = 64;
+const NODE_VIRTUAL_ROW_H = NODE_ROW_H;
 const NODE_VIRTUAL_BUFFER = 6;
 const NODE_RENDER_MODE_KEY = 'sub-aggregation-node-render-mode';
 // 渲染模式开关：virtual = 窗口化；full = 原有全量渲染（回退/对比）
@@ -5701,29 +5720,41 @@ function nodeRowHTML(n) {
   const countryExcluded = (n.countryExcluded && !n.locked) ? '<span class="badge badge-muted" title="该节点所在国家不在已选国家组内，不进入输出配置（锁定节点除外）">地区未启用</span>' : '';
   const suspect = n.statusMachine === 'suspect' ? '<span class="badge badge-warn" title="连续失败，观察中">观察中</span>' : '';
   let healthBadge;
-  if (st === 'alive') healthBadge = \`<span class="badge badge-ok" title="\${escHtml(scoreTip)}"><i class="badge-dot"></i>存活</span>\`;
-  else if (isDead) healthBadge = \`<span class="badge badge-bad" title="\${escHtml(scoreTip + (n.error ? ' · ' + n.error : ''))}"><i class="badge-dot"></i>不通</span>\`;
-  else healthBadge = \`<span class="badge badge-muted" title="尚未探测"><i class="badge-dot"></i>未探测</span>\`;
+  let healthText;
+  if (st === 'alive') { healthText = '存活'; healthBadge = \`<span class="badge badge-ok" title="\${escHtml(scoreTip)}"><i class="badge-dot"></i>存活</span>\`; }
+  else if (isDead) { healthText = '不通'; healthBadge = \`<span class="badge badge-bad" title="\${escHtml(scoreTip + (n.error ? ' · ' + n.error : ''))}"><i class="badge-dot"></i>不通</span>\`; }
+  else { healthText = '未探测'; healthBadge = \`<span class="badge badge-muted" title="尚未探测"><i class="badge-dot"></i>未探测</span>\`; }
+  const statusTitle = [
+    healthText,
+    n.statusMachine === 'suspect' ? '观察中' : '',
+    n.dropped ? '已抛弃' : '',
+    (n.countryExcluded && !n.locked) ? '地区未启用' : '',
+  ].filter(Boolean).join(' · ');
   const nm = nodeFlagOf(n);
+  const nameTitle = n.name ? \` title="\${escHtml(n.name)}"\` : '';
+  const addrTitleText = n.server ? \`\${n.server}:\${n.port ?? ''}\` : '';
+  const addrTitle = addrTitleText ? \` title="\${escHtml(addrTitleText)}"\` : '';
   const faded = ((n.dropped && !n.locked) || n.excluded || (n.countryExcluded && !n.locked)) ? ' is-faded' : '';
   const subLocked = n.locked ? \`<div class="nd-nm-sub is-violet">\${ND_ICON_LOCK_SM} 已锁定</div>\` : '';
   const subExcluded = n.excluded ? \`<div class="nd-nm-sub is-muted">\${ND_ICON_LOGOUT_SM} 已移出配置</div>\` : '';
   const fp = escHtml(n.fingerprint);
+  // P0-B2：状态徽标改为单行 + 横向滚动，完整状态放在 Tooltip（拼装值，避免模板里再嵌套 \${}）
+  const statusTitleAttr = ' title="' + escHtml(statusTitle) + '"';
   return \`<tr class="\${faded.trim()}">
       <td class="nd-c1">
         <div class="nd-nm">
           <span class="nd-flag">\${nm.flag}</span>
           <div>
-            <div class="nd-nm-name">\${escHtml(nm.label)}</div>
+            <div class="nd-nm-name"\${nameTitle}>\${escHtml(nm.label)}</div>
             \${subLocked}\${subExcluded}
           </div>
         </div>
       </td>
       <td><span class="tag \${tagClass}">\${displayProtocol(n)}</span></td>
-      <td class="nd-addr">\${escHtml(n.server)}<span>:\${escHtml(String(n.port ?? ''))}</span></td>
+      <td class="nd-addr"><span class="nd-addr-text"\${addrTitle}>\${escHtml(n.server)}<span class="nd-port">:\${escHtml(String(n.port ?? ''))}</span></span></td>
       <td>\${n.tls ? \`<span class="nd-tls" title="TLS 已启用">\${ND_ICON_SHIELD}</span>\` : '<span class="nd-tls-na">—</span>'}</td>
       <td>\${latencyCell(n)}</td>
-      <td><div class="nd-badges">\${healthBadge}\${suspect}\${dropped}\${countryExcluded}</div></td>
+      <td class="nd-st"><div class="nd-badges"\${statusTitleAttr}>\${healthBadge}\${suspect}\${dropped}\${countryExcluded}</div></td>
       <td class="nd-cn">
         <div class="nd-ops">
           <button type="button" class="btn btn-sm\${n.locked ? ' btn-soft' : ''}" title="\${n.locked ? '已锁定：无视健康状态，强制进配置（点击解锁）' : '未锁定：跟随系统健康状态判定进出配置（点击锁定）'}" onclick="toggleNodeLock('\${fp}', \${!n.locked})">\${n.locked ? ND_ICON_UNLOCK : ND_ICON_LOCK}\${n.locked ? '解锁' : '锁定'}</button>

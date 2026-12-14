@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 
 const source = readFileSync(resolve(process.cwd(), 'public/index.html'), 'utf8');
 
-const START = '// ===== 节点列表：P0-B1 虚拟滚动（临时固定行高） =====';
+const START = '// ===== 节点列表：P0-B1 虚拟滚动 + P0-B2 固定行高 =====';
 const END = '// ===== 输出国家组';
 
 function extractBlock(): string {
@@ -140,7 +140,8 @@ function makeSandbox(nodes: Array<Record<string, unknown>>) {
     + extractBlock(),
     sandbox,
   );
-  return { sandbox, els, el, card, rafQueue, stored };
+  const rowH = vm.runInContext('NODE_ROW_H', sandbox) as number;
+  return { sandbox, els, el, card, rafQueue, stored, rowH };
 }
 
 let seq = 0;
@@ -168,7 +169,7 @@ function mkNode(over: Record<string, unknown> = {}): Record<string, unknown> {
 }
 
 function dataRowNames(html: string): string[] {
-  return [...html.matchAll(/<div class="nd-nm-name">([^<]*)<\/div>/g)].map((m) => m[1]);
+  return [...html.matchAll(/class="nd-nm-name"(?:[^>]*)>([^<]*)<\/div>/g)].map((m) => m[1]);
 }
 
 function spacerHeights(html: string): number[] {
@@ -176,35 +177,35 @@ function spacerHeights(html: string): number[] {
 }
 
 function rowCount(html: string): number {
-  return (html.match(/<div class="nd-nm-name">/g) || []).length;
+  return (html.match(/class="nd-nm-name"/g) || []).length;
 }
 
-describe('P0-B1：窗口计算', () => {
+describe('P0-B1/B2：窗口计算', () => {
   const cases = [500, 2000, 5000];
   for (const total of cases) {
     it(`${total} 节点：首屏窗口`, () => {
-      const { sandbox } = makeSandbox([]);
-      const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(total, 0, 68, 12, 6);
+      const { sandbox, rowH } = makeSandbox([]);
+      const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(total, 0, rowH, 12, 6);
       expect(win.start).toBe(0);
       expect(win.end).toBe(24);
       expect(win.top).toBe(0);
-      expect(win.bottom).toBe((total - 24) * 68);
-      expect(win.totalHeight).toBe(total * 68);
+      expect(win.bottom).toBe((total - 24) * rowH);
+      expect(win.totalHeight).toBe(total * rowH);
     });
 
     it(`${total} 节点：中段窗口上下都有 buffer`, () => {
-      const { sandbox } = makeSandbox([]);
-      const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(total, 68 * 250, 68, 12, 6);
+      const { sandbox, rowH } = makeSandbox([]);
+      const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(total, rowH * 250, rowH, 12, 6);
       expect(win.start).toBe(244);
       expect(win.end).toBe(268);
-      expect(win.top).toBe(244 * 68);
-      expect(win.bottom).toBe((total - 268) * 68);
-      expect(win.top + (win.end - win.start) * 68 + win.bottom).toBe(win.totalHeight);
+      expect(win.top).toBe(244 * rowH);
+      expect(win.bottom).toBe((total - 268) * rowH);
+      expect(win.top + (win.end - win.start) * rowH + win.bottom).toBe(win.totalHeight);
     });
 
     it(`${total} 节点：尾部窗口能包含最后一行`, () => {
-      const { sandbox } = makeSandbox([]);
-      const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(total, total * 68, 68, 12, 6);
+      const { sandbox, rowH } = makeSandbox([]);
+      const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(total, total * rowH, rowH, 12, 6);
       expect(win.end).toBe(total);
       expect(win.bottom).toBe(0);
       expect(win.end - win.start).toBeGreaterThanOrEqual(12);
@@ -212,35 +213,35 @@ describe('P0-B1：窗口计算', () => {
   }
 
   it('负数/NaN 输入被安全钳制', () => {
-    const { sandbox } = makeSandbox([]);
-    const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(0, -10, 68, 12, 6);
+    const { sandbox, rowH } = makeSandbox([]);
+    const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(0, -10, rowH, 12, 6);
     expect(win.start).toBe(0);
     expect(win.end).toBe(0);
     expect(win.totalHeight).toBe(0);
   });
 });
 
-describe('P0-B1：窗口渲染', () => {
+describe('P0-B1/B2：窗口渲染', () => {
   it('首屏只渲染可见行 + 上下 buffer', () => {
     const nodes = Array.from({ length: 500 }, () => mkNode());
-    const { sandbox, els } = makeSandbox(nodes);
+    const { sandbox, els, rowH } = makeSandbox(nodes);
     (sandbox.renderNodesVirtual as () => void)();
     const tbody = els.get('nodesTableBody')!;
     expect(rowCount(tbody.innerHTML)).toBe(24);
-    expect(spacerHeights(tbody.innerHTML)).toEqual([(500 - 24) * 68]);
+    expect(spacerHeights(tbody.innerHTML)).toEqual([(500 - 24) * rowH]);
     expect(dataRowNames(tbody.innerHTML)[0]).toBe('NODE-0001');
     expect(els.get('nodeListCount')!.textContent).toBe('显示 500 个节点');
   });
 
   it('中段窗口与 top/bottom spacer 高度正确，无空白', () => {
     const nodes = Array.from({ length: 2000 }, () => mkNode());
-    const { sandbox, els } = makeSandbox(nodes);
+    const { sandbox, els, rowH } = makeSandbox(nodes);
     const sc = els.get('nodesScroll')!;
-    sc.scrollTop = 68 * 250;
+    sc.scrollTop = rowH * 250;
     (sandbox.renderNodesVirtual as () => void)();
     const tbody = els.get('nodesTableBody')!;
     const heights = spacerHeights(tbody.innerHTML);
-    expect(heights).toEqual([244 * 68, (2000 - 268) * 68]);
+    expect(heights).toEqual([244 * rowH, (2000 - 268) * rowH]);
     const names = dataRowNames(tbody.innerHTML);
     expect(names.length).toBe(24);
     expect(names[0]).toBe('NODE-0245');
@@ -249,14 +250,14 @@ describe('P0-B1：窗口渲染', () => {
 
   it('尾部窗口最后一行可见且没有 bottom spacer', () => {
     const nodes = Array.from({ length: 5000 }, () => mkNode());
-    const { sandbox, els } = makeSandbox(nodes);
+    const { sandbox, els, rowH } = makeSandbox(nodes);
     const sc = els.get('nodesScroll')!;
-    sc.scrollTop = 5000 * 68;
+    sc.scrollTop = 5000 * rowH;
     (sandbox.renderNodesVirtual as () => void)();
     const tbody = els.get('nodesTableBody')!;
     expect(dataRowNames(tbody.innerHTML).at(-1)).toBe('NODE-5000');
     expect(spacerHeights(tbody.innerHTML)).toHaveLength(1);
-    expect(spacerHeights(tbody.innerHTML)[0]).toBeLessThan(5000 * 68);
+    expect(spacerHeights(tbody.innerHTML)[0]).toBeLessThan(5000 * rowH);
   });
 
   it('5000 节点时表格 tbody 行数不超过窗口上限', () => {
@@ -284,12 +285,12 @@ describe('P0-B1：窗口渲染', () => {
   });
 });
 
-describe('P0-B1：搜索 / 筛选 / 排序后重算窗口', () => {
+describe('P0-B1/B2：搜索 / 筛选 / 排序后重算窗口', () => {
   it('搜索后只对结果集建窗口', () => {
     const nodes = Array.from({ length: 500 }, () => mkNode());
-    const { sandbox, els } = makeSandbox(nodes);
+    const { sandbox, els, rowH } = makeSandbox(nodes);
     const sc = els.get('nodesScroll')!;
-    sc.scrollTop = 68 * 300;
+    sc.scrollTop = rowH * 300;
     els.get('nodeSearch')!.value = 'NODE-01';
     (sandbox.renderNodesVirtual as () => void)();
     expect(els.get('nodeListCount')!.textContent).toBe('显示 100 个节点');
@@ -342,10 +343,99 @@ describe('P0-B1：行内操作以 fingerprint 定位', () => {
   });
 });
 
+describe('P0-B2：固定行高、省略与 Tooltip', () => {
+  it('CSS 与 JS 使用同一个固定行高 64px', () => {
+    const { sandbox, rowH } = makeSandbox([]);
+    expect(rowH).toBe(64);
+    expect(vm.runInContext('NODE_VIRTUAL_ROW_H', sandbox)).toBe(64);
+    expect(source).toMatch(/\.nd-table-card \{[^}]*--nd-row-h: 64px/);
+    expect(source).toContain('#nodesTable.nd-table tbody tr:not(.nd-spacer) { height: var(--nd-row-h); }');
+    const syncBlock = extractFunction('syncNodeScrollMetrics');
+    expect(syncBlock).toContain("card.style.setProperty('--nd-row-h', NODE_ROW_H + 'px')");
+    // 不再从 DOM 行反推行高（P0-B1 的测量逻辑必须移除）
+    expect(syncBlock).not.toContain("querySelectorAll('tbody tr')");
+    expect(syncBlock).not.toContain('dataset.rowH');
+  });
+
+  it('表格使用固定列宽布局，名称和地址有可省略的容器', () => {
+    expect(source).toMatch(/#nodesTable\.nd-table \{[^}]*table-layout: fixed/);
+    expect(source).toMatch(/#nodesTable\.nd-table \{[^}]*min-width: 1160px/);
+    expect(source).toContain('<colgroup>');
+    const nameRule = /\.nd-nm-name \{[^}]*\}/.exec(source)?.[0] || '';
+    expect(nameRule).toContain('white-space: nowrap');
+    expect(nameRule).toContain('overflow: hidden');
+    expect(nameRule).toContain('text-overflow: ellipsis');
+    const addrRule = /\.nd-addr-text \{[^}]*\}/.exec(source)?.[0] || '';
+    expect(addrRule).toContain('white-space: nowrap');
+    expect(addrRule).toContain('overflow: hidden');
+    expect(addrRule).toContain('text-overflow: ellipsis');
+  });
+
+  it('名称 Tooltip 使用完整原始名称并转义，省略只发生在显示层', () => {
+    const node = mkNode({ name: '🇭🇰 超长 "name" <x>', server: 'host.example', port: 8443 });
+    const { sandbox } = makeSandbox([node]);
+    const html = (sandbox.nodeRowHTML as (n: unknown) => string)(node);
+    expect(html).toContain('class="nd-nm-name" title="🇭🇰 超长 &quot;name&quot; &lt;x&gt;"');
+    // 显示层仍经过 escHtml，且没有改写节点原始数据
+    expect(node.name).toBe('🇭🇰 超长 "name" <x>');
+  });
+
+  it('地址 Tooltip 使用完整 server:port，端口保留原有颜色结构', () => {
+    const node = mkNode({ name: 'NODE', server: '2001:db8::1', port: 443 });
+    const { sandbox } = makeSandbox([node]);
+    const html = (sandbox.nodeRowHTML as (n: unknown) => string)(node);
+    expect(html).toContain('class="nd-addr-text" title="2001:db8::1:443"');
+    expect(html).toContain('<span class="nd-port">:443</span>');
+    expect(node.server).toBe('2001:db8::1');
+  });
+
+  it('空名称/空地址不生成无意义 Tooltip', () => {
+    const node = mkNode({ name: '', server: '', port: null });
+    const { sandbox } = makeSandbox([node]);
+    const html = (sandbox.nodeRowHTML as (n: unknown) => string)(node);
+    expect(html).toContain('class="nd-nm-name">');
+    expect(html).toContain('class="nd-addr-text">');
+    expect(html).not.toContain('class="nd-nm-name" title=');
+    expect(html).not.toContain('class="nd-addr-text" title=');
+  });
+
+  it('Tooltip 使用原生 title 属性，不额外创建布局元素或第三方依赖', () => {
+    const node = mkNode({ name: 'NODE-TIP', server: '10.0.0.1', port: 443 });
+    const { sandbox } = makeSandbox([node]);
+    const html = (sandbox.nodeRowHTML as (n: unknown) => string)(node);
+    expect(html).toContain('title="NODE-TIP"');
+    expect(html).toContain('title="10.0.0.1:443"');
+    expect(html.toLowerCase()).not.toContain('tooltip');
+    expect(html).not.toContain('data-tip');
+  });
+
+  it('spacer 规则不参与数据行高度与 hover', () => {
+    expect(source).toContain('#nodesTable.nd-table tbody tr.nd-spacer td { padding: 0; border: 0; }');
+    expect(source).toContain('#nodesTable.nd-table tbody tr.nd-spacer:hover { background: transparent; opacity: 1; }');
+    expect(source).toContain('#nodesTable .nd-badges { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }');
+    expect(source).toContain("const statusTitleAttr = ' title=\"' + escHtml(statusTitle) + '\"';");
+    expect(source).toContain('<div class="nd-badges"${statusTitleAttr}>');
+  });
+
+  it('状态徽标单行显示，并附带完整状态 Tooltip', () => {
+    const node = mkNode({ statusMachine: 'suspect' });
+    const { sandbox } = makeSandbox([node]);
+    const html = (sandbox.nodeRowHTML as (n: unknown) => string)(node);
+    expect(html).toContain('class="nd-badges" title="存活 · 观察中"');
+  });
+
+  it('64px 行高下 5000 行理论总高度与 spacer 加窗口行严格相等', () => {
+    const { sandbox, rowH } = makeSandbox([]);
+    const win = (sandbox.computeNodeWindow as (t: number, s: number, h: number, v: number, b: number) => Record<string, number>)(5000, 0, rowH, 12, 6);
+    expect(win.totalHeight).toBe(320000);
+    expect(win.top + (win.end - win.start) * rowH + win.bottom).toBe(win.totalHeight);
+  });
+});
+
 describe('P0-B1：渲染调度与 full 回退', () => {
   it('同一帧内多次滚动只调度一次窗口渲染', () => {
     const nodes = Array.from({ length: 500 }, () => mkNode());
-    const { sandbox, els, rafQueue } = makeSandbox(nodes);
+    const { sandbox, els, rafQueue, rowH } = makeSandbox(nodes);
     (sandbox.renderNodesVirtual as () => void)();
     let renders = 0;
     sandbox.renderNodeWindow = () => { renders++; };
@@ -356,7 +446,7 @@ describe('P0-B1：渲染调度与 full 回退', () => {
     rafQueue.shift()!();
     expect(renders).toBe(1);
     expect(rafQueue.length).toBe(0);
-    els.get('nodesScroll')!.scrollTop = 68 * 100;
+    els.get('nodesScroll')!.scrollTop = rowH * 100;
     (sandbox.scheduleNodeWindowRender as () => void)();
     expect(rafQueue.length).toBe(1);
   });
