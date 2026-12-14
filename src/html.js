@@ -6133,11 +6133,10 @@ function onNodeSearchCompositionStart() {
   clearNodeSearchTimer();
 }
 
-/** 输入法组合结束：以最终候选值作为搜索内容，再走 250ms 防抖。 */
-function onNodeSearchCompositionEnd(e) {
+function onNodeSearchCompositionEnd() {
+  // 组合结束：浏览器已经把完整结果写进 input.value（追加/替换都在正确位置），
+  // 不使用 event.data 重建内容，只解除组合态并按完整输入走 250ms 防抖。
   nodeSearchComposing = false;
-  const input = document.getElementById('nodeSearch');
-  if (input && e && typeof e.data === 'string') input.value = e.data;
   onNodeSearchInput();
 }
 

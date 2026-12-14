@@ -53,10 +53,12 @@ function extractSearchSource(): string {
 // composition 监听嵌在 IIFE 中，抽取后按原作用域执行
 function extractSearchHandlers(): string {
   const startLine = sourceLines.findIndex((l) => l.trim().startsWith('(function bindNodeSearchEvents()'));
-  const endLine = sourceLines.findIndex((l) => l.includes("addEventListener('compositionend', onNodeSearchCompositionEnd)"));
+  const endLine = sourceLines.findIndex((l, i) => i > startLine && l.trim() === '})();');
   if (startLine < 0 || endLine < 0) throw new Error('search composition handlers not found');
-  return sourceLines.slice(startLine + 1, endLine + 1).join('\n');
+  return sourceLines.slice(startLine + 1, endLine).join('\n');
 }
+
+// 模拟真实浏览器/输入法的 value 变更：组合期间与 compositionend 时浏览器会改写完整 value
 
 const SEARCH_HANDLERS = extractSearchHandlers();
 
@@ -212,18 +214,30 @@ function makeHarness(nodes: Array<Record<string, unknown>>) {
   sandbox.computeNodeView = () => { stats.compute++; return origCompute(); };
   sandbox.renderNodes = () => { stats.renders++; return origRender(); };
 
+  const inputEl = () => el('nodeSearch') as Record<string, unknown>;
   const fire = (type: string, data?: string) => {
     const fn = handlers[type];
     if (!fn) throw new Error(`no ${type} listener registered`);
-    fn({ type, data, isComposing: type === 'compositionstart', target: el('nodeSearch') });
+    fn({ type, data, isComposing: type === 'compositionstart' || type === 'input', target: inputEl() });
   };
   const type = (value: string) => {
-    (el('nodeSearch') as Record<string, unknown>).value = value;
+    inputEl().value = value;
     fire('input');
   };
   const typeRaw = (value: string) => {
-    (el('nodeSearch') as Record<string, unknown>).value = value;
+    inputEl().value = value;
     (sandbox.onNodeSearchInput as () => void)();
+  };
+  // 真实输入法：组合开始前浏览器先记下选区（之后由浏览器维护）
+  const compositionStart = (selection?: { start: number; end: number }) => {
+    void selection;
+    fire('compositionstart');
+  };
+  // 组合中/组合结束时浏览器按光标位置改写完整 value（追加 / 替换选中），测试显式模拟这一步
+  const compositionCommit = (value: string, data: string, withInput = true) => {
+    inputEl().value = value;
+    if (withInput) fire('input', data);
+    fire('compositionend', data);
   };
   // 同步执行所有排队计时器，直到队列为空（搜索链路本身同步）
   const flush = () => {
@@ -239,7 +253,7 @@ function makeHarness(nodes: Array<Record<string, unknown>>) {
     }
   };
   return {
-    sandbox, el, stats, type, typeRaw, fire, flush,
+    sandbox, el, stats, type, typeRaw, fire, flush, compositionStart, compositionCommit,
     pendingCount: () => timers.size,
     delays: () => [...timers.values()].map((t) => t.delay),
     timerCreated: () => created,
@@ -508,39 +522,146 @@ describe('P0-C1：结果集变化与渲染次数', () => {
   });
 });
 
-describe('P0-C1：中文输入法组合', () => {
-  it('compositionstart 期间不提交半成品拼音', () => {
+describe('P0-C1.1：中文输入法结束不覆盖已有搜索内容', () => {
+  // 真实浏览器里 composition 期间/结束时浏览器会按光标位置改写完整 value；
+  // 这些用例显式模拟这一步，然后断言 input.value 与提交值都是完整内容。
+  it('A：空搜索框输入中文 → 香港', () => {
     const h = makeHarness([mkNode({ name: '香港' }), mkNode({ name: '日本' })]);
-    h.fire('compositionstart');
-    h.typeRaw('xiang');
-    h.typeRaw('xianggang');
-    expect(h.pendingCount()).toBe(0);
-    expect(h.committed()).toBe('');
-    expect(h.stats.renders).toBe(0);
-  });
-
-  it('compositionstart 会取消已存在的计时器', () => {
-    const h = makeHarness([mkNode()]);
-    h.type('a');
-    expect(h.pendingCount()).toBe(1);
-    h.fire('compositionstart');
-    expect(h.pendingCount()).toBe(0);
-  });
-
-  it('compositionend 使用最终候选词并开始 250ms 防抖', () => {
-    const h = makeHarness([mkNode({ name: '香港' }), mkNode({ name: '日本' })]);
-    h.fire('compositionstart');
-    h.typeRaw('xianggang');
-    h.fire('compositionend', '香港');
-    expect(h.inputValue()).toBe('香港');
-    expect(h.pendingCount()).toBe(1);
-    expect(h.delays()).toEqual([250]);
-    expect(h.committed()).toBe('');
+    h.compositionStart({ start: 0, end: 0 });
+    h.compositionCommit('香港', '香港');
     h.flush();
+    expect(h.inputValue()).toBe('香港');
     expect(h.committed()).toBe('香港');
     expect(h.count()).toBe(1);
     expect(h.first()).toBe('香港');
+  });
+
+  it('B：VLESS-12 末尾追加中文 → VLESS-12香港', () => {
+    const h = makeHarness([mkNode({ name: 'VLESS-12香港' }), mkNode({ name: '香港' }), mkNode({ name: 'VLESS-12' })]);
+    h.type('VLESS-12');
+    h.flush();
+    h.compositionStart({ start: 8, end: 8 });
+    h.compositionCommit('VLESS-12香港', '香港');
+    h.flush();
+    expect(h.inputValue()).toBe('VLESS-12香港');
+    expect(h.committed()).toBe('VLESS-12香港');
+    expect(h.count()).toBe(1);
+    expect(h.first()).toBe('VLESS-12香港');
+  });
+
+  it('C：已有中文后追加英文 → 香港VLESS', () => {
+    const h = makeHarness([mkNode({ name: '香港VLESS' }), mkNode({ name: '香港' })]);
+    h.compositionStart({ start: 0, end: 0 });
+    h.compositionCommit('香港', '香港');
+    h.flush();
+    h.type('香港VLESS');
+    h.flush();
+    expect(h.inputValue()).toBe('香港VLESS');
+    expect(h.committed()).toBe('香港VLESS');
+    expect(h.count()).toBe(1);
+  });
+
+  it('D：VLESS 末尾追加中文 → VLESS香港', () => {
+    const h = makeHarness([mkNode({ name: 'VLESS香港' }), mkNode({ name: 'VLESS' }), mkNode({ name: '香港' })]);
+    h.type('VLESS');
+    h.flush();
+    h.compositionStart({ start: 5, end: 5 });
+    h.compositionCommit('VLESS香港', '香港');
+    h.flush();
+    expect(h.inputValue()).toBe('VLESS香港');
+    expect(h.committed()).toBe('VLESS香港');
+    expect(h.count()).toBe(1);
+  });
+
+  it('E：部分选中 xianggang 替换为中文 → VLESS-12-香港', () => {
+    const h = makeHarness([mkNode({ name: 'VLESS-12-香港' }), mkNode({ name: 'VLESS-12-xianggang' })]);
+    h.type('VLESS-12-xianggang');
+    h.flush();
+    h.compositionStart({ start: 9, end: 18 });
+    h.compositionCommit('VLESS-12-香港', '香港');
+    h.flush();
+    expect(h.inputValue()).toBe('VLESS-12-香港');
+    expect(h.committed()).toBe('VLESS-12-香港');
+    expect(h.count()).toBe(1);
+    expect(h.first()).toBe('VLESS-12-香港');
+  });
+
+  it('F：全选后替换为中文 → 香港', () => {
+    const h = makeHarness([mkNode({ name: '香港' }), mkNode({ name: 'VLESS-12' })]);
+    h.type('VLESS-12');
+    h.flush();
+    h.compositionStart({ start: 0, end: 8 });
+    h.compositionCommit('香港', '香港');
+    h.flush();
+    expect(h.inputValue()).toBe('香港');
+    expect(h.committed()).toBe('香港');
+    expect(h.count()).toBe(1);
+    expect(h.first()).toBe('香港');
+  });
+
+  it('G：中文提交后立即继续英文 → 香港123，只执行最后一次搜索', () => {
+    const h = makeHarness([mkNode({ name: '香港123' }), mkNode({ name: '香港' })]);
+    h.compositionStart({ start: 0, end: 0 });
+    h.compositionCommit('香港', '香港');
+    h.type('香港1');
+    h.type('香港12');
+    h.type('香港123');
+    h.flush();
+    expect(h.inputValue()).toBe('香港123');
+    expect(h.committed()).toBe('香港123');
     expect(h.stats.renders).toBe(1);
+    expect(h.count()).toBe(1);
+    expect(h.first()).toBe('香港123');
+  });
+
+  it('H：两次连续中文组合 → 香港日本，不提交中间拼音', () => {
+    const h = makeHarness([mkNode({ name: '香港日本' }), mkNode({ name: '香港' })]);
+    h.compositionStart({ start: 0, end: 0 });
+    h.compositionCommit('香港', '香港');
+    h.flush();
+    expect(h.committed()).toBe('香港');
+    h.compositionStart({ start: 2, end: 2 });
+    h.typeRaw('香港riben');
+    expect(h.committed()).toBe('香港');
+    expect(h.pendingCount()).toBe(0);
+    h.compositionCommit('香港日本', '日本');
+    expect(h.inputValue()).toBe('香港日本');
+    h.flush();
+    expect(h.committed()).toBe('香港日本');
+    expect(h.stats.renders).toBe(2);
+    expect(h.count()).toBe(1);
+    // 真实浏览器：组合期间已按完整 value 启动过计时器，compositionend 再启动一次；
+    // 两者合并为一次实际搜索（提交值未变不重复渲染）
+    expect(h.timerCreated()).toBeGreaterThanOrEqual(2);
+  });
+
+  it('I：旧 timer 未执行时开始组合 → 取消旧 timer，只提交最终完整内容', () => {
+    const h = makeHarness([mkNode({ name: 'VLESS' }), mkNode({ name: '香港' }), mkNode({ name: 'VLESS香港' })]);
+    h.type('VLESS');
+    expect(h.pendingCount()).toBe(1);
+    h.compositionStart({ start: 5, end: 5 });
+    expect(h.pendingCount()).toBe(0);
+    h.typeRaw('VLESSxiang');
+    expect(h.pendingCount()).toBe(0);
+    expect(h.committed()).toBe('');
+    h.compositionCommit('VLESS香港', '香港');
+    expect(h.pendingCount()).toBe(1);
+    h.flush();
+    expect(h.inputValue()).toBe('VLESS香港');
+    expect(h.committed()).toBe('VLESS香港');
+    expect(h.count()).toBe(1);
+    expect(h.stats.renders).toBe(1);
+  });
+
+  it('组合结束前浏览器已写入完整 value 但无最终 input 事件时，仍按完整 value 提交', () => {
+    const h = makeHarness([mkNode({ name: 'VLESS-12香港' }), mkNode({ name: '香港' })]);
+    h.type('VLESS-12');
+    h.flush();
+    h.compositionStart({ start: 8, end: 8 });
+    h.compositionCommit('VLESS-12香港', '香港', false);
+    h.flush();
+    expect(h.committed()).toBe('VLESS-12香港');
+    expect(h.count()).toBe(1);
   });
 
   it('组合结束后再次输入普通英文正常防抖', () => {
@@ -552,6 +673,14 @@ describe('P0-C1：中文输入法组合', () => {
     h.flush();
     expect(h.committed()).toBe('HK');
     expect(h.count()).toBe(1);
+  });
+
+  it('compositionend 处理函数不再改写 input.value（不做 event.data 重建）', () => {
+    const fn = extractFunction('onNodeSearchCompositionEnd');
+    expect(fn).not.toContain('input.value =');
+    expect(fn).not.toContain('e.data');
+    expect(fn).toContain('nodeSearchComposing = false');
+    expect(fn).toContain('onNodeSearchInput()');
   });
 });
 
