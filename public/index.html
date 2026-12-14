@@ -2433,7 +2433,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <select id="nodeHealthFilter" onchange="filterNodes()" aria-label="按节点状态筛选" hidden>
         <option value="all">所有状态</option><option value="alive">存活</option><option value="dead">不通</option><option value="dropped">已抛弃</option><option value="country">地区未启用</option><option value="unprobed">未探测</option>
       </select>
-      <select id="nodeProtocolFilter" class="field-auto" onchange="filterNodes()" aria-label="按协议筛选">
+      <select id="nodeProtocolFilter" class="field-auto" onchange="onNodeProtocolFilterChange()" aria-label="按协议筛选">
         <option value="all">所有协议</option><option value="vmess">VMess</option><option value="vless">VLESS</option><option value="trojan">Trojan</option><option value="ss">Shadowsocks</option><option value="ssr">ShadowsocksR</option><option value="hysteria2">Hysteria2</option><option value="tuic">TUIC</option><option value="wireguard">WireGuard</option><option value="anytls">AnyTLS</option><option value="masque">MASQUE</option><option value="other">其他</option>
       </select>
       <button type="button" class="btn btn-sm" id="btnCountryGroups" onclick="openCountryGroups()" title="选择长期保留的国家组；未勾选地区默认不进入输出配置（锁定节点除外）">
@@ -3555,7 +3555,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 <!-- @inline public/vendor/qrcode.min.js -->
 </script>
 <script>// ============ State ============
-let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null, nodeSearchCommitted: '', nodeViewDetached: false };
+let state = { subscriptions: [], nodes: [], nodeHealth: {}, nodeStats: null, nodeLastProbe: 0, nodeDirty: false, nodeLatencySort: null, nodeDropLatency: 2000, currentPage: 'dashboard', authenticated: false, dashboardPrefetch: null, outputCountries: [], countryGroups: [], countryGroupDraft: null, nodeSearchCommitted: '', nodeViewDetached: false, nodeScrollTop: 0 };
 
 const LIST_PREFS_KEY = 'sub-aggregation-list-view';
 function readListPrefs() {
@@ -5461,9 +5461,11 @@ function setNodeFilter(v) {
 }
 
 // 筛选 / 排序后回到列表顶部（原来靠 state.nodePage = 1 重置，现在靠 scrollTop）
+// P0-C3：同时归零内存态；detach/不可见时不写隐藏 DOM。
 function scrollNodesToTop() {
+  state.nodeScrollTop = 0;
   const sc = document.getElementById('nodesScroll');
-  if (sc) sc.scrollTop = 0;
+  if (sc && !state.nodeViewDetached) sc.scrollTop = 0;
 }
 
 // 节点名首个旗帜 emoji 拆出来放进方块，名字本身不带旗帜
@@ -5535,6 +5537,8 @@ function bindNodeScrollbar() {
   if (!sc || !rail || !thumb || rail.dataset.bound === '1') return;
   rail.dataset.bound = '1';
   sc.addEventListener('scroll', () => {
+    // P0-C3：滚动即记入内存态，供离开页面时恢复
+    state.nodeScrollTop = sc.scrollTop;
     syncNodeScrollbar();
     scheduleNodeWindowRender();
   }, { passive: true });
@@ -5758,7 +5762,7 @@ function emptyNodeView(tbody, empty) {
   syncNodeScrollbar();
 }
 
-function renderNodesFull() {
+function renderNodesFull(restoreOpts) {
   if (state.nodeViewDetached) { state.nodeDirty = true; return; }
   updateSidebarBadges();
   applyNodeStats();
@@ -5777,6 +5781,14 @@ function renderNodesFull() {
   if (cardEl) cardEl.classList.remove('is-empty');
   tbody.innerHTML = view.map(nodeRowHTML).join('');
   bindNodeScrollbar();
+  // P0-C3：全量 DOM 建立后按保存位置恢复，并夹紧到合法范围
+  const sc = document.getElementById('nodesScroll');
+  if (sc && restoreOpts && Number.isFinite(restoreOpts.restoreTop)) {
+    const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
+    const top = Math.min(max, Math.max(0, restoreOpts.restoreTop));
+    sc.scrollTop = top;
+    state.nodeScrollTop = top;
+  }
   syncNodeScrollMetrics();
   syncNodeScrollbar();
   state.nodeDirty = false;
@@ -5805,7 +5817,9 @@ function renderNodeWindow(desiredTop) {
   state.nodeView.renderedStart = win.start;
   state.nodeView.renderedEnd = win.end;
   const max = Math.max(0, sc.scrollHeight - sc.clientHeight);
-  sc.scrollTop = Math.min(max, Math.max(0, top));
+  const applied = Math.min(max, Math.max(0, top));
+  sc.scrollTop = applied;
+  state.nodeScrollTop = applied;
   syncNodeScrollbar();
 }
 
@@ -5821,7 +5835,7 @@ function scheduleNodeWindowRender() {
   });
 }
 
-function renderNodesVirtual() {
+function renderNodesVirtual(restoreOpts) {
   if (state.nodeViewDetached) { state.nodeDirty = true; return; }
   updateSidebarBadges();
   applyNodeStats();
@@ -5830,7 +5844,9 @@ function renderNodesVirtual() {
   const empty = document.getElementById('nodesEmpty');
   if (!tbody) return;
   const sc = document.getElementById('nodesScroll');
-  const previousTop = sc ? sc.scrollTop : 0;
+  // P0-C3：返回节点页时以保存的位置为准；其余情况沿用当前滚动位置
+  const restore = restoreOpts && Number.isFinite(restoreOpts.restoreTop) ? restoreOpts.restoreTop : null;
+  const previousTop = restore != null ? restore : (sc ? sc.scrollTop : 0);
   const { view, stats, healthFilter } = computeNodeView();
   syncNodeStats(view, stats, healthFilter);
   state.nodeView = state.nodeView || {};
@@ -5850,10 +5866,10 @@ function renderNodesVirtual() {
   state.nodeDirty = false;
 }
 
-function renderNodes() {
+function renderNodes(restoreOpts) {
   if (state.nodeViewDetached) { state.nodeDirty = true; return; }
-  if (NODE_RENDER_MODE === 'full') renderNodesFull();
-  else renderNodesVirtual();
+  if (NODE_RENDER_MODE === 'full') renderNodesFull(restoreOpts);
+  else renderNodesVirtual(restoreOpts);
 }
 
 // ===== P0-C2：节点页面 DOM 生命周期（轻量） =====
@@ -5861,6 +5877,9 @@ function renderNodes() {
 // 业务数据（state.nodes / nodeHealth / 搜索、筛选、排序、锁定等）与 P0-A 缓存一概不动。
 function detachNodePage() {
   if (state.nodeViewDetached) return;
+  // P0-C3：页面此时仍然可见（display 切换尚未发生），记录真实滚动位置
+  const sc = document.getElementById('nodesScroll');
+  if (sc) state.nodeScrollTop = sc.scrollTop || 0;
   if (nodeWindowRaf != null) {
     const caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
     caf(nodeWindowRaf);
@@ -5877,7 +5896,8 @@ function attachNodePage() {
   const tbody = document.getElementById('nodesTableBody');
   if (!tbody) return false;
   // 滚动条监听器仍绑在保留的 #nodesScroll 上，无需也不应重复绑定
-  renderNodes();
+  // P0-C3：本次渲染以保存的位置为准（虚拟模式由 spacer 撑高后写入 scrollTop）
+  renderNodes({ restoreTop: state.nodeScrollTop });
   return true;
 }
 
@@ -6082,6 +6102,12 @@ function renderHealthChart(hist) {
 
 function filterNodes() { commitNodeSearch(); saveListPrefs(); renderNodes(); }
 
+// P0-C3：协议筛选变化时显式回到列表顶部（与状态筛选同一语义），只做一次渲染
+function onNodeProtocolFilterChange() {
+  scrollNodesToTop();
+  filterNodes();
+}
+
 // ===== P0-C1：节点搜索防抖与输入竞态治理 =====
 // 输入框只负责即时显示；250ms 内无新输入才把关键词提交到 state.nodeSearchCommitted，
 // 过滤、统计、虚拟窗口都只读取已提交值，因此不会出现“输入已变、列表仍读旧值”。
@@ -6125,7 +6151,7 @@ function runNodeSearch() {
   const v = input.value || '';
   if (!setNodeSearchCommitted(v)) return;
   saveListPrefs();
-  if (state.currentPage !== 'nodes') { state.nodeDirty = true; return; }
+  if (state.currentPage !== 'nodes') { state.nodeScrollTop = 0; state.nodeDirty = true; return; }
   scrollNodesToTop();
   renderNodes();
 }

@@ -134,6 +134,7 @@ function makeSandbox(nodes: Array<Record<string, unknown>>, opts: { mode?: 'virt
       currentPage: 'nodes',
       nodeSearchCommitted: '',
       nodeViewDetached: false,
+      nodeScrollTop: 0,
       nodeStats: { original: nodes.length },
       nodeLastProbe: 0,
     },
