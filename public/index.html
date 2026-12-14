@@ -778,6 +778,8 @@ tbody tr:hover { background: var(--surface2); }
 .login-sub { margin: 7px 0 26px; font-size: 13px; color: var(--muted); }
 
 .login-field { position: relative; margin-bottom: 16px; }
+/* P1-B：登录字段包进 HTML 表单后，表单本身不应带来额外间距 */
+.login-form { margin: 0; padding: 0; display: block; }
 .login-field > svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
 .login-field input {
   width: 100%; padding: 12px 14px 12px 40px; font-size: 14px;
@@ -3385,23 +3387,25 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
               <h2>欢迎回来</h2>
               <p class="login-sub">登录管理控制台，继续管理你的订阅。</p>
 
+              <form id="loginForm" class="login-form" autocomplete="on" onsubmit="event.preventDefault(); submitLogin();">
               <div class="login-field">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 21c0-3.9 3.1-7 7-7s7 3.1 7 7"/></svg>
-                <input id="loginUsername" placeholder="admin" autocomplete="username" aria-label="用户名">
+                <input type="text" id="loginUsername" name="username" placeholder="admin" autocomplete="username" aria-label="用户名">
               </div>
               <div class="login-field login-field-pwd">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-                <input type="password" id="loginPassword" placeholder="输入密码" autocomplete="current-password" onkeydown="if(event.key==='Enter')submitLogin()" aria-label="管理员密码">
+                <input type="password" id="loginPassword" name="password" placeholder="输入密码" autocomplete="current-password" aria-label="管理员密码">
                 <button type="button" class="login-eye" id="pwdEye" onclick="togglePwd()" aria-label="显示或隐藏密码">
                   <svg class="eye-on" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
                   <svg class="eye-off" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6 10-6c2 0 3.7.6 5.1 1.5"/><path d="M22 12s-3.5 6-10 6c-2 0-3.7-.6-5.1-1.5"/><path d="M3 3l18 18"/></svg>
                 </button>
               </div>
 
-              <button type="button" class="login-submit" id="loginSubmitBtn" onclick="submitLogin()">
+              <button type="submit" class="login-submit" id="loginSubmitBtn">
                 <span id="loginSubmitLabel">登录</span>
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="login-arrow"><path d="M5 12h13"/><path d="m13 6 6 6-6 6"/></svg>
               </button>
+              </form>
 
               <p class="login-hint">💡 首次登录请使用 <code>ADMIN_PASSWORD</code> 环境变量设置的密码。</p>
             </div>
