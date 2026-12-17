@@ -1,5 +1,22 @@
 # 更新日志
 
+## v2.54.5 — 2026-12-17
+
+XHTTP（edgetunnel/优选订阅）测速超时与连接复用适配。
+
+- 核心测速超时按协议区分：XHTTP 节点至少 10s（`CORE_PROBE_XHTTP_TIMEOUT_MS=10000`），其他协议仍 5s。经 Cloudflare Worker / 优选 IP 的 xhttp（尤其 alpn=h3、stream-one）首包通常 1–5s，5s 基础超时会把可用但慢的节点误判为 dead。
+- Mihomo 生成：解析 XHTTP `extra` JSON 里的 `xmux` 连接复用设置，映射为 `xhttp-opts.reuse-settings`（`max-connections` / `max-concurrency` / `c-max-reuse-times` / `h-max-request-times` / `h-max-reusable-secs` / `h-keep-alive-period`，0 值省略）；无 xmux 的节点输出不变。
+- 新增测试：`tests/generator/xhttp-xmux.test.ts`、`tests/services/core-probe-xhttp-timeout.test.ts`；119 个测试文件 / 1171 项全部通过。
+- 说明：XHTTP 节点依赖客户端 mihomo 内核支持（xhttp ≥ v1.19.22、h3 + x-padding ≥ v1.19.24、reuse-settings ≥ v1.19.23），OpenClash 需使用 ≥ v1.19.24 的内核。
+
+ECH（edgetunnel VLESS + WS + TLS）节点适配：
+
+- Clash 订阅解析（`parseClashYaml`）支持节点的 `ech-opts`：`query-server-name` 存到 `metadata.extra.ech`，`config` 存到 `metadata.extra.ech_config`。
+- mihomo 生成：ECH 节点输出 `ech-opts: {enable: true, query-server-name: ...}`（或 `config`）；存在 ECH 节点时自动把 `query-server-name`、节点 `host`、`sni` 写入 `dns.nameserver-policy` → 链接 `ech=SNI+DoH` 里的 DoH（缺省 AliDNS + DoH.pub，`collectEchDnsPolicies`），对齐 edgetunnel Clash 订阅自带的 ECH DNS 设置，避免被 `geosite:geolocation-!cn` 的 `disable-qtype-65=true` 或 OpenClash「覆盖 DNS」打断。
+- 核心测速配置含 ECH 节点时附带最小 DNS（`default-nameserver` + `proxy-server-nameserver` + `nameserver` 指向 AliDNS/DoH.pub），保证 HTTPS RR (type 65) 解析确定性，避免测速误判 dead。
+- 新增测试：`tests/generator/ech-dns-policy.test.ts`；120 个测试文件 / 1174 项全部通过。
+- OpenClash 使用 ECH 节点时需**保留订阅自带 DNS，不要勾选「覆盖 DNS」**（与 edgetunnel 面板提示一致）。
+
 ## v2.54.4 — 2026-12-17
 
 节点列表移除渲染模式下拉，固定使用虚拟滚动。

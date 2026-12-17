@@ -168,13 +168,23 @@ export function nodeToMihomoProxy(node: Node): Record<string, unknown> {
         base['client-fingerprint'] = node.metadata?.fingerprint ?? 'chrome';
       }
 
-      // ECH（加密 Client Hello）：从 extra.ech 读取。
-      // query-server-name = ech 参数 '+' 前的域名（config DoH 不输出，用户 2026-08-30 确认）。
+      // ECH（加密 Client Hello）：从 extra.ech / extra.ech_config 读取。
+      // 链接 ech 参数格式为 `query-server-name+DoH地址`（edgetunnel）或仅 query-server-name（Clash 订阅）；
+      // DoH 地址不写进 ech-opts，而是由 generateMihomoConfig 合并进 dns.nameserver-policy（见 collectEchDnsPolicies）。
       const echRaw = node.metadata?.extra?.ech;
-      if (echRaw) {
+      const echConfig = node.metadata?.extra?.ech_config;
+      if (echRaw || echConfig) {
         const echOpts: Record<string, unknown> = { enable: true };
-        const queryServerName = String(echRaw).split('+')[0];
-        if (queryServerName) echOpts['query-server-name'] = queryServerName;
+        if (echConfig) {
+          echOpts.config = echConfig;
+        } else if (echRaw) {
+          const raw = String(echRaw).trim();
+          const plus = raw.indexOf('+');
+          let queryServerName = '';
+          if (plus >= 0) queryServerName = raw.slice(0, plus);
+          else if (!/^https?:\/\//i.test(raw)) queryServerName = raw;
+          if (queryServerName) echOpts['query-server-name'] = queryServerName;
+        }
         base['ech-opts'] = echOpts;
       }
 
@@ -198,6 +208,31 @@ export function nodeToMihomoProxy(node: Node): Record<string, unknown> {
             for (const [k, v] of Object.entries(parsed)) {
               const target = camelToKebab[k];
               if (target) xOpts[target] = v;
+            }
+            // xmux（edgetunnel/优选订阅里的连接复用设置）→ mihomo reuse-settings。
+            // mihomo 1.19.23+ 支持 xhttp reuse-settings（aka xmux）；忽略它只会少一层连接复用优化。
+            const xmux = parsed['xmux'];
+            if (xmux && typeof xmux === 'object') {
+              const rs: Record<string, unknown> = {};
+              const xmuxMap: Record<string, string> = {
+                maxConcurrency: 'max-concurrency',
+                maxConnections: 'max-connections',
+                cMaxReuseTimes: 'c-max-reuse-times',
+                hMaxRequestTimes: 'h-max-request-times',
+                hMaxReusableSecs: 'h-max-reusable-secs',
+                hKeepAlivePeriod: 'h-keep-alive-period',
+              };
+              for (const [k, v] of Object.entries(xmux as Record<string, unknown>)) {
+                const target = xmuxMap[k];
+                if (!target || v === undefined || v === null || v === '') continue;
+                if (target === 'h-keep-alive-period') {
+                  const n = parseInt(String(v), 10);
+                  if (Number.isFinite(n) && n > 0) rs[target] = n;
+                } else {
+                  rs[target] = String(v);
+                }
+              }
+              if (Object.keys(rs).length > 0) xOpts['reuse-settings'] = rs;
             }
           } catch {
             // extra 不是合法 JSON 时忽略（顶层 kebab-case 参数仍会处理）
@@ -737,6 +772,42 @@ export async function generateProxyGroups(
 }
 
 /**
+ * 收集 ECH 节点所需的 DNS nameserver-policy（对齐 edgetunnel Clash 订阅里的 ECH DNS 设置）。
+ * 链接 ech 参数 `query-server-name+DoH地址`（或 Clash 订阅只有 query-server-name）：
+ * 把 query-server-name 与节点 host/sni 的 HTTPS RR 查询固定到指定 DoH，避免被
+ * geosite:geolocation-!cn 的 disable-qtype-65=true 或 OpenClash 覆盖后的 DNS 打断。
+ */
+export function collectEchDnsPolicies(nodes: Node[]): Record<string, string[]> {
+  const policies: Record<string, string[]> = {};
+  const defaultDoh = ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'];
+  for (const node of nodes) {
+    const raw = node.metadata?.extra?.ech;
+    if (!raw) continue;
+    const s = String(raw).trim();
+    const plus = s.indexOf('+');
+    const sni = plus >= 0 ? s.slice(0, plus) : (/^https?:\/\//i.test(s) ? '' : s);
+    const dnsUrl = plus >= 0 ? s.slice(plus + 1) : '';
+    const servers = dnsUrl && /^https?:\/\//i.test(dnsUrl) ? [dnsUrl] : defaultDoh;
+    const candidates = [sni, node.transport?.host ?? '', node.sni ?? ''];
+    for (const key of candidates) {
+      const k = key.trim().toLowerCase();
+      if (k && /^[a-z0-9.-]+$/.test(k)) policies[k] = [...servers];
+    }
+  }
+  return policies;
+}
+
+/** 合并 ECH DNS 策略到基础层（不修改共享常量） */
+function baseLayerWithEchDns(nodes: Node[]): Record<string, unknown> {
+  const policies = collectEchDnsPolicies(nodes);
+  if (Object.keys(policies).length === 0) return MIHOMO_BASE_LAYER;
+  const dns = JSON.parse(JSON.stringify(MIHOMO_BASE_LAYER.dns)) as Record<string, unknown>;
+  const existing = (dns['nameserver-policy'] as Record<string, unknown>) ?? {};
+  dns['nameserver-policy'] = { ...existing, ...policies };
+  return { ...MIHOMO_BASE_LAYER, dns };
+}
+
+/**
  * 生成 Mihomo YAML 配置
  * @param selectedRules 用户勾选的 MetaCubeX 分流规则（用于生成 rule-providers + rules）
  * @param ruleGroups 预定义规则大类（用于生成按规则分类的 proxy-groups）
@@ -758,6 +829,7 @@ export async function generateMihomoConfig(
   const uniqueNodes = makeUniqueNames(nodes);
   const proxies = uniqueNodes.map(nodeToMihomoProxy);
   const groups = await generateProxyGroups(uniqueNodes, selectedRules, ruleGroups, ipGeoResolver, disabledGroupKeys, scoreOf);
+  const baseLayer = baseLayerWithEchDns(uniqueNodes);
 
   const config: Record<string, unknown> = {
     'mixed-port': 7893,
@@ -766,7 +838,7 @@ export async function generateMihomoConfig(
     'allow-lan': true,
     mode: 'Rule',
     'log-level': 'info',
-    ...MIHOMO_BASE_LAYER,
+    ...baseLayer,
     proxies,
     'proxy-groups': groups,
     rules: ['MATCH,漏网之鱼'],

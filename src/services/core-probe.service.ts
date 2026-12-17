@@ -43,6 +43,17 @@ export const CORE_FULL_PROBE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** 单节点单 URL 超时（毫秒） */
 export const CORE_PROBE_TIMEOUT_MS = 5000;
 /**
+ * XHTTP 节点的测速超时（毫秒）：经 Cloudflare Worker / 优选 IP 的 xhttp（尤其 alpn=h3、stream-one）
+ * 首包延迟常在 1–5s，5s 基础超时会把可用但慢的节点误判为 dead；放宽到 10s。
+ */
+export const CORE_PROBE_XHTTP_TIMEOUT_MS = 10000;
+
+/** 按节点类型计算测速超时：XHTTP 至少用 CORE_PROBE_XHTTP_TIMEOUT_MS，其余沿用基础值 */
+export function resolveCoreProbeTimeoutMs(node: Node, baseTimeoutMs: number): number {
+  if (node.transport?.type === 'xhttp') return Math.max(baseTimeoutMs, CORE_PROBE_XHTTP_TIMEOUT_MS);
+  return baseTimeoutMs;
+}
+/**
  * 并发节点数（v2.54.0：16 → 32）。
  * 测速是「等远程节点响应」的 IO 密集任务，提高并发几乎不增加本地负载；
  * 463 节点全量测速中死节点占大头（旧版 276 死节点 × 15s / 16 ≈ 4.5 分钟），
@@ -247,19 +258,27 @@ async function runChunk(
   mkdirSync(home, { recursive: true });
 
   const proxies = nodes.map((n, i) => ({ ...nodeToMihomoProxy(n), name: `n${i}` }));
-  writeFileSync(
-    configPath,
-    generateYaml({
-      'mixed-port': mixedPort,
-      'allow-lan': false,
-      mode: 'global',
-      'log-level': 'silent',
-      'external-controller': `127.0.0.1:${controllerPort}`,
-      secret,
-      proxies,
-    }),
-    'utf8'
-  );
+  // 含 ECH 节点时给测速核心补最小 DNS（AliDNS/DoH.pub 支持 HTTPS RR type 65）；
+  // 无 DNS 段时 mihomo 会退回系统 DNS，部分环境无法解析 ECH 配置导致误判 dead。
+  const hasEch = proxies.some((p) => Boolean((p as Record<string, unknown>)['ech-opts']));
+  const probeConfig: Record<string, unknown> = {
+    'mixed-port': mixedPort,
+    'allow-lan': false,
+    mode: 'global',
+    'log-level': 'silent',
+    'external-controller': `127.0.0.1:${controllerPort}`,
+    secret,
+    proxies,
+  };
+  if (hasEch) {
+    probeConfig.dns = {
+      enable: true,
+      'default-nameserver': ['223.5.5.5', '119.29.29.29'],
+      'proxy-server-nameserver': ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
+      nameserver: ['https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query'],
+    };
+  }
+  writeFileSync(configPath, generateYaml(probeConfig), 'utf8');
 
   const child = spawn(corePath, ['-f', configPath, '-d', home], {
     stdio: ['ignore', 'ignore', 'pipe'],
@@ -301,7 +320,13 @@ async function runChunk(
         const i = index++;
         if (i >= nodes.length) return;
         const n = nodes[i];
-        const r = await testOne(controllerPort, secret, `n${i}`, settings.testUrls, settings.timeoutMs);
+        const r = await testOne(
+          controllerPort,
+          secret,
+          `n${i}`,
+          settings.testUrls,
+          resolveCoreProbeTimeoutMs(n, settings.timeoutMs)
+        );
         const outcome: CoreProbeOutcome = {
           nodeId: n.id,
           fingerprint: nodeFingerprint(n),

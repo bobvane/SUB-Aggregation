@@ -39,6 +39,12 @@ interface ClashProxy {
     host?: string;
     mode?: string;
   };
+  /** ECH（Encrypted Client Hello）；edgetunnel Clash 订阅会写 enable + query-server-name */
+  'ech-opts'?: {
+    enable?: boolean;
+    config?: string;
+    'query-server-name'?: string;
+  };
   realityOpts?: {
     'public-key'?: string;
     'short-id'?: string;
@@ -177,6 +183,13 @@ function clashProxyToNode(proxy: ClashProxy): Node | null {
         if (realityOpts?.spx !== undefined) realityExtra.spx = String(realityOpts.spx);
         if (realityOpts?.['support-x25519mlkem768'] !== undefined) {
           realityExtra['support-x25519mlkem768'] = String(realityOpts['support-x25519mlkem768']);
+        }
+        // ECH：Clash 订阅（如 edgetunnel &clash）把 ECH 放在节点 ech-opts 里；
+        // 转存到 metadata.extra（ech / ech_config），由 mihomo 生成器还原并补 ECH DNS 策略。
+        const echOpts = proxy['ech-opts'];
+        if (echOpts && echOpts.enable !== false) {
+          if (echOpts['query-server-name']) realityExtra.ech = String(echOpts['query-server-name']);
+          if (echOpts.config) realityExtra.ech_config = String(echOpts.config);
         }
         return createNode({
           name,
