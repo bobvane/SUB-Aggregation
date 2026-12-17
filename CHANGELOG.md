@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.54.7 — 2026-12-18
+
+非 mihomo 输出格式修复（Sing-box / Base64）：
+
+- Sing-box 输出补 `route.default_domain_resolver: 'dns-direct'`：sing-box 1.14 起出站/端点 server 使用域名时必须设置（配置含 3 个 DNS server，且线上存在 `mys.bobvane.top`、`uuu.bobvane.top`、`bestcf.030101.xyz` 等域名出站，缺失会被 sing-box 拒绝启动）。
+- Sing-box 输出 ECH：`buildTls` 从 `metadata.extra.ech` / `ech_config` 映射 `tls.ech`（`enabled` + `query_server_name`，有配置时带 `config`），并确保 utls（缺省指纹兜底 chrome）；此前 234 个 WS+ECH 节点在 Sing-box 输出中退化为普通 TLS。
+- Base64 输出（v2ray/v2rayn/nekoray/shadowrocket）：Clash YAML 来源（无 `originalUrl`）重建 VLESS 链接时补回 `ech=` 参数（仅 query-server-name 时补充默认 AliDNS DoH，保持 `SNI+DoH` 格式）与 `support-x25519mlkem768`。
+- 输出页/文档：新增说明“Base64 类四种格式内容相同；Sing-box 会跳过 XHTTP / SSR / masque 等不支持的节点，节点数可能少于 Mihomo”；修正 `docs/PARSING_AND_GENERATION.md` 中 Shadowrocket“原生配置”的过期描述。
+- 新增测试：`tests/generator/output-formats-fixes.test.ts`；121 个测试文件 / 1179 项全部通过。
+
 ## v2.54.6 — 2026-12-17
 
 节点列表列宽按内容重分配（总宽 100% 不变）：

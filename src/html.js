@@ -1816,6 +1816,7 @@ tbody tr:hover { background: var(--surface2); }
 .rl-cat-more { padding: 10px 0; text-align: center; }
 /* ===== 输出配置页（对齐 Output.tsx） ===== */
 .op-label { margin: 0 0 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.op-format-note { margin: 0 0 14px; font-size: 12px; line-height: 1.65; color: var(--muted); }
 .op-formats { display: grid; gap: 12px; }
 @media (min-width: 640px) { .op-formats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1280px) { .op-formats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -2637,6 +2638,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
   <div class="page" id="page-output">
         <div class="op-label">选择客户端格式</div>
     <div class="op-formats fade-up" id="outputFormats" role="radiogroup" aria-label="选择客户端格式"></div>
+    <div class="op-format-note">Base64 类格式（V2ray / V2RayNG / NekoRay / Shadowrocket）输出内容相同，均为标准节点链接列表；Sing-box 会自动跳过不支持的节点（如 XHTTP / SSR / masque），节点数可能少于 Mihomo。</div>
 
     <div class="card op-link fade-up">
       <span class="op-glow op-glow-1" aria-hidden="true"></span>
@@ -6435,10 +6437,10 @@ async function toggleNodeExcluded(fp, excluded) {
 const OUTPUT_FORMATS = [
   { key: 'mihomo', emoji: '🐱', name: 'Mihomo', desc: 'Mihomo / Clash Meta / OpenClash / Stash' },
   { key: 'singbox', emoji: '📦', name: 'Sing-box', desc: 'Sing-box 原生格式（完整配置）' },
-  { key: 'v2ray', emoji: '📄', name: 'V2ray', desc: 'V2ray 标准订阅（Base64）' },
-  { key: 'v2rayn', emoji: '📱', name: 'V2RayNG', desc: 'V2RayNG · Android' },
-  { key: 'nekoray', emoji: '🪐', name: 'NekoRay', desc: 'NekoRay / NekoBox' },
-  { key: 'shadowrocket', emoji: '🚀', name: 'Shadowrocket', desc: 'Shadowrocket · iOS' },
+  { key: 'v2ray', emoji: '📄', name: 'V2ray', desc: '标准 Base64 订阅（通用）' },
+  { key: 'v2rayn', emoji: '📱', name: 'V2RayNG', desc: 'V2RayNG · Android（Base64）' },
+  { key: 'nekoray', emoji: '🪐', name: 'NekoRay', desc: 'NekoRay / NekoBox（Base64）' },
+  { key: 'shadowrocket', emoji: '🚀', name: 'Shadowrocket', desc: 'Shadowrocket · iOS（Base64）' },
 ];
 
 const OP_ICON_EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';

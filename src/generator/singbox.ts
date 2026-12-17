@@ -284,7 +284,10 @@ function buildTransport(n: Node): JsonObject | null | undefined {
 
 /** 构建 TLS 对象；allowInsecure 等字段统一放在 tls 内 */
 function buildTls(n: Node, force = false): JsonObject | undefined {
-  if (!force && !n.tls && !n.pbk) return undefined;
+  const echRaw = n.metadata?.extra?.['ech'];
+  const echConfig = n.metadata?.extra?.['ech_config'];
+  const hasEch = Boolean(echRaw || echConfig);
+  if (!force && !n.tls && !n.pbk && !hasEch) return undefined;
   const tls: JsonObject = { enabled: true };
   const serverName = n.sni ?? n.server;
   if (serverName) tls.server_name = serverName;
@@ -300,6 +303,25 @@ function buildTls(n: Node, force = false): JsonObject | undefined {
     tls.reality = reality;
   } else if (fingerprint) {
     tls.utls = { enabled: true, fingerprint };
+  }
+
+  // ECH（Encrypted Client Hello）：sing-box 1.12+ TLS 支持 ech 字段（schema: OutboundECHOptions）
+  // 链接 ech 参数格式为 `query-server-name+DoH地址`（edgetunnel）或仅 query-server-name（Clash 订阅）；
+  // DoH 地址不属于 sing-box ech 字段，query_server_name 交给 sing-box 解析 HTTPS RR。
+  if (hasEch) {
+    const ech: JsonObject = { enabled: true };
+    if (echConfig) ech.config = echConfig;
+    if (echRaw) {
+      const raw = String(echRaw).trim();
+      const plus = raw.indexOf('+');
+      let queryName = '';
+      if (plus >= 0) queryName = raw.slice(0, plus);
+      else if (!/^https?:\/\//i.test(raw)) queryName = raw;
+      if (queryName) ech.query_server_name = queryName;
+    }
+    tls.ech = ech;
+    // ECH 官方推荐配合 uTLS；节点未提供指纹时兜底 chrome
+    if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'chrome' };
   }
   return tls;
 }
@@ -405,6 +427,9 @@ export function generateSingboxConfig(nodes: Node[], template: SingboxTemplate =
     route: {
       final: 'proxy',
       auto_detect_interface: true,
+      // sing-box 1.14 起：出站/端点 server 使用域名时必须有 domain_resolver（或全局默认）；
+      // 本配置有多个 DNS server 且存在域名节点的出站（如 VPS 域名），否则 sing-box check 会直接报错拒绝。
+      default_domain_resolver: 'dns-direct',
       rules: [
         { action: 'sniff' },
         { protocol: 'dns', action: 'hijack-dns' },

@@ -63,6 +63,19 @@ function nodeToVlessUrl(node: Node): string {
   // YAML 源没有 originalUrl，以下字段必须从结构化模型重建，否则会丢
   if (node.metadata?.fingerprint) params.set('fp', node.metadata.fingerprint);
   if (node.metadata?.extra?.['spx']) params.set('spx', node.metadata.extra['spx']);
+  if (node.metadata?.extra?.['support-x25519mlkem768']) {
+    params.set('support-x25519mlkem768', node.metadata.extra['support-x25519mlkem768']);
+  }
+  // ECH：Clash 订阅来源没有 originalUrl，重建链接时补回 ech 参数；
+  // 只有 query-server-name 时补默认 AliDNS DoH（与 edgetunnel 的 `SNI+DoH` 链接格式一致）。
+  const echRaw = node.metadata?.extra?.['ech']?.trim();
+  if (echRaw) {
+    let echValue = echRaw;
+    if (!/^https?:\/\//i.test(echValue) && !echValue.includes('+')) {
+      echValue = `${echValue}+https://dns.alidns.com/dns-query`;
+    }
+    params.set('ech', echValue);
+  }
   if (node.alpn?.length) params.set('alpn', node.alpn.join(','));
   if (node.allowInsecure) params.set('allowInsecure', '1');
   if (node.transport?.type === 'ws') {
