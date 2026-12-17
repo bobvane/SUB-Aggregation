@@ -1562,13 +1562,15 @@ tbody tr:hover { background: var(--surface2); }
 
 #nodesTable.nd-table { width: 100%; min-width: 1160px; table-layout: fixed; font-size: 14px; }
 /* P0-B2：固定列宽，保证名称/地址省略与虚拟滚动窗口列宽稳定 */
-#nodesTable .nd-col-name { width: 15%; }
-#nodesTable .nd-col-proto { width: 9%; }
+/* 列宽按内容分配（总宽 100% 不变）：协议全名（如 VLESS + Reality + WebSocket）必须完整可见；
+   名称（旗标+英文简写+编号）与状态（2~3 个徽标）很窄，把宽度让给协议/地址/延迟。 */
+#nodesTable .nd-col-name { width: 10.5%; }
+#nodesTable .nd-col-proto { width: 18.5%; }
 #nodesTable .nd-col-addr { width: 16.5%; }
 #nodesTable .nd-col-tls { width: 4%; }
-#nodesTable .nd-col-lat { width: 14.5%; }
-#nodesTable .nd-col-status { width: 15%; }
-#nodesTable .nd-col-ops { width: 26.5%; }
+#nodesTable .nd-col-lat { width: 12.5%; }
+#nodesTable .nd-col-status { width: 13%; }
+#nodesTable .nd-col-ops { width: 25%; }
 #nodesTable.nd-table thead th {
   padding: 14px 12px; text-align: left;
   font-size: 11px; font-weight: 500; letter-spacing: .05em;
@@ -1620,10 +1622,10 @@ tbody tr:hover { background: var(--surface2); }
 .nd-tls { display: inline-flex; color: var(--ok); }
 .nd-tls-na { color: var(--muted); font-size: 13px; }
 
-.nd-lat { display: flex; align-items: center; gap: 10px; width: 144px; }
+.nd-lat { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 136px; }
 .nd-lat-bar { height: 6px; flex: 1; overflow: hidden; border-radius: 999px; background: var(--surface2); }
 .nd-lat-fill { height: 100%; border-radius: 999px; transition: width .3s ease; }
-.nd-lat-num { width: 56px; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nd-lat-num { width: 54px; flex: none; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .nd-lat-num i { margin-left: 1px; font-size: 10px; font-style: normal; font-weight: 400; opacity: .6; }
 .nd-lat-na { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .nd-lat-timeout { font-size: 14px; font-weight: 500; color: var(--bad); }
@@ -1635,8 +1637,10 @@ tbody tr:hover { background: var(--surface2); }
 #nodesTable .tag { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 
 .nd-ops { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-/* 固定列宽下收窄 1px 间距，确保五个操作按钮完整落在操作列内 */
-#nodesTable .nd-ops { gap: 5px; }
+/* 固定列宽下收紧间距/按钮尺寸，确保六个操作按钮完整落在操作列内 */
+#nodesTable .nd-ops { gap: 4px; }
+#nodesTable .nd-ops .btn-sm { padding-left: 10px; padding-right: 10px; }
+#nodesTable .nd-ops .nd-ibtn { width: 30px; height: 30px; }
 .nd-ibtn {
   display: grid; place-items: center; width: 32px; height: 32px; flex: none;
   padding: 0; border: 0; border-radius: 8px; background: transparent;
