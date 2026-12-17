@@ -461,17 +461,18 @@ describe('P0-B1：渲染调度与 full 回退', () => {
     expect(block).toContain('scheduleNodeWindowRender()');
   });
 
-  it('full 模式恢复全量渲染；virtual 模式回到窗口渲染', () => {
+  it('内部 full 回退恢复全量渲染；virtual 模式回到窗口渲染，且不做持久化', () => {
     const nodes = Array.from({ length: 500 }, () => mkNode());
     const { sandbox, els, stored } = makeSandbox(nodes);
+    expect(vm.runInContext('NODE_RENDER_MODE', sandbox)).toBe('virtual');
     (sandbox.setNodeRenderMode as (m: string) => void)('full');
-    expect(stored['sub-aggregation-node-render-mode']).toBe('full');
+    expect(stored['sub-aggregation-node-render-mode']).toBeUndefined();
     let tbody = els.get('nodesTableBody')!;
     expect(rowCount(tbody.innerHTML)).toBe(500);
     expect(spacerHeights(tbody.innerHTML)).toEqual([]);
 
     (sandbox.setNodeRenderMode as (m: string) => void)('virtual');
-    expect(stored['sub-aggregation-node-render-mode']).toBe('virtual');
+    expect(stored['sub-aggregation-node-render-mode']).toBeUndefined();
     tbody = els.get('nodesTableBody')!;
     expect(rowCount(tbody.innerHTML)).toBe(24);
     expect(spacerHeights(tbody.innerHTML).length).toBe(1);

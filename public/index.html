@@ -2505,10 +2505,6 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <select id="nodeSort" class="field-auto" onchange="sortNodes()" aria-label="节点排序">
         <option value="default">默认顺序（锁定置顶）</option><option value="name">名称 A–Z</option><option value="latency-asc">延迟从低到高</option><option value="latency-desc">延迟从高到低</option>
       </select>
-      <select id="nodeRenderMode" class="field-auto" onchange="setNodeRenderMode(this.value)" aria-label="节点渲染模式" title="虚拟滚动只渲染可视窗口 + 缓冲行；全量渲染用于对比与回退">
-        <option value="virtual">虚拟滚动（B1 实验）</option>
-        <option value="full">全量渲染</option>
-      </select>
       <span id="nodeListCount" class="list-count"></span>
     </div>
 
@@ -5676,24 +5672,13 @@ function bindNodeScrollbar() {
 const NODE_ROW_H = 64;
 const NODE_VIRTUAL_ROW_H = NODE_ROW_H;
 const NODE_VIRTUAL_BUFFER = 6;
-const NODE_RENDER_MODE_KEY = 'sub-aggregation-node-render-mode';
-// 渲染模式开关：virtual = 窗口化；full = 原有全量渲染（回退/对比）
-let NODE_RENDER_MODE = (() => {
-  try { return localStorage.getItem(NODE_RENDER_MODE_KEY) === 'full' ? 'full' : 'virtual'; }
-  catch { return 'virtual'; }
-})();
+// v2.54.4：界面不再提供渲染模式选项，固定使用虚拟滚动（全量渲染仅作内部回退/单测对比，不暴露到 UI）
+let NODE_RENDER_MODE = 'virtual';
 let nodeWindowRaf = null;
 
-function applyNodeRenderModeSelect() {
-  const sel = document.getElementById('nodeRenderMode');
-  if (sel) sel.value = NODE_RENDER_MODE;
-}
-
+// 仅供内部回退/单测对比使用；不持久化、不出现在界面
 function setNodeRenderMode(mode) {
   NODE_RENDER_MODE = mode === 'full' ? 'full' : 'virtual';
-  try { localStorage.setItem(NODE_RENDER_MODE_KEY, NODE_RENDER_MODE); } catch { /* 隐私模式仅当前会话生效 */ }
-  applyNodeRenderModeSelect();
-  // 两种模式共用同一份 state.nodes / 搜索 / 筛选 / 排序；切换只改变渲染方式
   scrollNodesToTop();
   renderNodes();
 }
@@ -9613,7 +9598,6 @@ async function loadMeta() {
 // ============ Init ============
 window.addEventListener('DOMContentLoaded', async () => {
   loadListPrefs();
-  applyNodeRenderModeSelect();
   // 从 hash 恢复页面
   const savedPage = window.location.hash.replace('#', '') || 'dashboard';
   if (['dashboard','subscribe','nodes','rules','output','settings'].includes(savedPage)) {
