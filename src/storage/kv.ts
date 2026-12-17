@@ -26,6 +26,12 @@ export interface KVStorage {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   delete(key: string): Promise<void>;
   list(prefix: string): Promise<{ key: string }[]>;
+  /**
+   * 一次往返取回前缀下所有 key + value（v2.54.0）。
+   * getMany 只支持按已知 key 批量读；需要「枚举前缀并读值」的场景（health:latest 等）
+   * 若走 list + 逐 key get 会退化成 N+1 次查询。可选方法：测试替身未实现时调用方回退旧路径。
+   */
+  listValues?(prefix: string): Promise<{ key: string; value: string }[]>;
 }
 
 /**
@@ -56,6 +62,12 @@ export class MemoryKvAdapter implements KVStorage {
     return [...this.store.keys()]
       .filter((k) => k.startsWith(prefix))
       .map((key) => ({ key }));
+  }
+
+  async listValues(prefix: string): Promise<{ key: string; value: string }[]> {
+    return [...this.store.entries()]
+      .filter(([k]) => k.startsWith(prefix))
+      .map(([key, value]) => ({ key, value }));
   }
 
   /** 测试辅助：清空所有数据 */

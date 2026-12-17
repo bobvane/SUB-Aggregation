@@ -42,8 +42,13 @@ export const CORE_FULL_PROBE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 /** 单节点单 URL 超时（毫秒） */
 export const CORE_PROBE_TIMEOUT_MS = 5000;
-/** 并发节点数 */
-export const CORE_PROBE_CONCURRENCY = 16;
+/**
+ * 并发节点数（v2.54.0：16 → 32）。
+ * 测速是「等远程节点响应」的 IO 密集任务，提高并发几乎不增加本地负载；
+ * 463 节点全量测速中死节点占大头（旧版 276 死节点 × 15s / 16 ≈ 4.5 分钟），
+ * 并发 32 + 并行 URL 判定后全量约 1 分钟。范围仍由 mihomo 内部队列限制。
+ */
+export const CORE_PROBE_CONCURRENCY = 32;
 /** 单个 mihomo 实例最多加载多少节点（限制配置/内存） */
 export const CORE_PROBE_CHUNK_SIZE = 100;
 
@@ -53,6 +58,8 @@ export interface CoreProbeOptions {
   concurrency?: number;
   chunkSize?: number;
   corePath?: string;
+  /** v2.54.0：单个节点测速完成即回调（供后台任务上报进度） */
+  onOutcome?: (outcome: CoreProbeOutcome) => void;
 }
 
 export interface CoreProbeOutcome {
@@ -163,7 +170,13 @@ async function waitForController(port: number, secret: string, timeoutMs: number
   return false;
 }
 
-/** 通过核心测单个节点：按 URL 顺序 fallback，首个成功即返回 */
+/**
+ * 通过核心测单个节点（v2.54.0 改为并行 URL 取先成功者）。
+ *
+ * 旧实现按 URL 顺序串行 fallback：一个死节点要等 3 个 URL 各自超时（3 × 5s = 15s），
+ * 全量测速因此被死节点拖到 4.4 分钟。新实现所有 URL 并行发出，首个成功即返回并取消其余请求：
+ * 死节点只花 1 个 timeoutMs，活节点延迟取最快成功的一条；对外语义（任一路由成功即 alive）不变。
+ */
 async function testOne(
   port: number,
   secret: string,
@@ -171,33 +184,57 @@ async function testOne(
   urls: string[],
   timeoutMs: number
 ): Promise<{ latency: number | null; error: string | null }> {
-  let lastError = '未测试';
-  for (const url of urls) {
-    try {
-      const res = await fetch(
+  if (urls.length === 0) return { latency: null, error: '未配置测试 URL' };
+  const controllers = urls.map(() => new AbortController());
+  const errors: Array<string | null> = urls.map(() => null);
+  return await new Promise<{ latency: number | null; error: string | null }>((resolve) => {
+    let pending = urls.length;
+    let settled = false;
+    const settle = (r: { latency: number | null; error: string | null }) => {
+      if (settled) return;
+      settled = true;
+      for (const c of controllers) c.abort();
+      resolve(r);
+    };
+    urls.forEach((url, idx) => {
+      const timeoutSignal = AbortSignal.timeout(timeoutMs + 2000);
+      fetch(
         `http://127.0.0.1:${port}/proxies/${encodeURIComponent(name)}/delay?url=${encodeURIComponent(url)}&timeout=${timeoutMs}`,
         {
           headers: { Authorization: `Bearer ${secret}` },
-          signal: AbortSignal.timeout(timeoutMs + 2000),
+          signal: AbortSignal.any([controllers[idx].signal, timeoutSignal]),
         }
-      );
-      const data = (await res.json().catch(() => ({}))) as { delay?: unknown; message?: unknown };
-      if (res.ok && typeof data.delay === 'number' && Number.isFinite(data.delay) && data.delay > 0) {
-        return { latency: Math.round(data.delay), error: null };
-      }
-      lastError = typeof data.message === 'string' ? data.message : `HTTP ${res.status}`;
-    } catch (e) {
-      lastError = (e as Error).message;
-    }
-  }
-  return { latency: null, error: lastError };
+      )
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as { delay?: unknown; message?: unknown };
+          if (settled) return;
+          if (res.ok && typeof data.delay === 'number' && Number.isFinite(data.delay) && data.delay > 0) {
+            settle({ latency: Math.round(data.delay), error: null });
+            return;
+          }
+          errors[idx] = typeof data.message === 'string' ? data.message : `HTTP ${res.status}`;
+        })
+        .catch((e) => {
+          if (!settled) errors[idx] = (e as Error).message;
+        })
+        .finally(() => {
+          if (settled) return;
+          pending -= 1;
+          if (pending === 0) {
+            const lastError = errors.filter((x): x is string => typeof x === 'string' && x.length > 0).pop();
+            settle({ latency: null, error: lastError ?? '测速超时' });
+          }
+        });
+    });
+  });
 }
 
 /** 运行一个 mihomo 实例并测完这一批节点 */
 async function runChunk(
   nodes: Node[],
   settings: { testUrls: string[]; timeoutMs: number; concurrency: number },
-  corePath: string
+  corePath: string,
+  onOutcome?: (outcome: CoreProbeOutcome) => void
 ): Promise<CoreProbeOutcome[]> {
   const controllerPort = await getFreePort();
   const mixedPort = await getFreePort();
@@ -243,7 +280,7 @@ async function runChunk(
     if (!ready || exited) {
       const err = stderr.trim() || '测速核心启动失败';
       const ts = Date.now();
-      return nodes.map((n) => ({
+      const failed: CoreProbeOutcome[] = nodes.map((n) => ({
         nodeId: n.id,
         fingerprint: nodeFingerprint(n),
         latency: null,
@@ -251,6 +288,10 @@ async function runChunk(
         error: err,
         timestamp: ts,
       }));
+      for (const o of failed) {
+        try { onOutcome?.(o); } catch { /* 进度回调失败不影响测速 */ }
+      }
+      return failed;
     }
 
     const outcomes: CoreProbeOutcome[] = [];
@@ -261,14 +302,16 @@ async function runChunk(
         if (i >= nodes.length) return;
         const n = nodes[i];
         const r = await testOne(controllerPort, secret, `n${i}`, settings.testUrls, settings.timeoutMs);
-        outcomes.push({
+        const outcome: CoreProbeOutcome = {
           nodeId: n.id,
           fingerprint: nodeFingerprint(n),
           latency: r.latency,
           status: r.latency !== null ? 'alive' : 'dead',
           error: r.error,
           timestamp: Date.now(),
-        });
+        };
+        outcomes.push(outcome);
+        try { onOutcome?.(outcome); } catch { /* 进度回调失败不影响测速 */ }
       }
     };
     await Promise.all(
@@ -341,7 +384,7 @@ export async function probeWithCore(
   for (let i = 0; i < nodes.length; i += chunkSize) {
     const chunk = nodes.slice(i, i + chunkSize);
     try {
-      const part = await runChunk(chunk, settings, corePath);
+      const part = await runChunk(chunk, settings, corePath, opts.onOutcome);
       outcomes.push(...part);
       const failed = part.find((o) => o.status === 'unknown');
       if (failed) {
@@ -352,16 +395,18 @@ export async function probeWithCore(
       coreOk = false;
       lastError = (e as Error).message;
       const ts = Date.now();
-      outcomes.push(
-        ...chunk.map((n) => ({
-          nodeId: n.id,
-          fingerprint: nodeFingerprint(n),
-          latency: null,
-          status: 'unknown' as const,
-          error: lastError,
-          timestamp: ts,
-        }))
-      );
+      const failedOutcomes = chunk.map((n) => ({
+        nodeId: n.id,
+        fingerprint: nodeFingerprint(n),
+        latency: null,
+        status: 'unknown' as const,
+        error: lastError,
+        timestamp: ts,
+      }));
+      outcomes.push(...failedOutcomes);
+      for (const o of failedOutcomes) {
+        try { opts.onOutcome?.(o); } catch { /* 进度回调失败不影响测速 */ }
+      }
     }
   }
 

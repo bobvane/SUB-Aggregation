@@ -166,11 +166,13 @@ describe('立即测活结果渲染（回归，不允许被国家码改造影响�
 describe('任务窗口按任务类型选择渲染器（防止再次串用模板）', () => {
   it('重新检测国家码 → renderGeoResult；立即测活 → renderProbeResult', () => {
     const geoFn = source.slice(source.indexOf('async function redetectGeo'), source.indexOf('async function redetectGeo') + 900);
-    const probeFn = source.slice(source.indexOf('async function probeAllNodes'), source.indexOf('async function probeAllNodes') + 900);
+    // v2.54.0：测速改为后台任务 + 轮询，不再使用 runNodeTask 的 renderSuccess 参数
+    const probeFn = source.slice(source.indexOf('async function probeAllNodes'), source.indexOf('async function probeAllNodes') + 2600);
     expect(geoFn).toContain('renderSuccess: renderGeoResult');
     expect(geoFn).not.toContain('renderSuccess: renderProbeResult');
-    expect(probeFn).toContain('renderSuccess: renderProbeResult');
-    expect(probeFn).not.toContain('renderSuccess: renderGeoResult');
+    expect(probeFn).toContain('renderProbeResult(');
+    expect(probeFn).toContain('/nodes/probe/status');
+    expect(probeFn).not.toContain('renderGeoResult');
   });
 });
 

@@ -31,57 +31,63 @@ function makeFetch(mock: (url: string) => unknown) {
 }
 
 describe('createIpGeoResolver', () => {
-  it('returns country display name from ip-api countryCode', async () => {
-    const { cache } = makeCache();
-    const resolver = createIpGeoResolver(cache, makeFetch(() => ({
-      status: 'success', countryCode: 'HK',
-    })));
+  /** DoH 响应 + ip-api 响应分开 mock（v2.54.0：域名节点先 DoH 解析出 IP，再查 ip-api） */
+  function makeGeoFetch(opts: { dns?: 'ok' | 'fail'; ip?: { status: string; countryCode?: string } } = {}) {
+    const calls: Array<{ url: string; method: string }> = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method });
+      if (method === 'POST') {
+        const payload = JSON.parse(String(init?.body)) as { query: string }[];
+        const resp = opts.ip ?? { status: 'success', countryCode: 'HK' };
+        return { ok: true, json: async () => payload.map(() => ({ ...resp })) };
+      }
+      if (opts.dns === 'fail') return { ok: true, json: async () => ({ Status: 3, Answer: [] }) };
+      return { ok: true, json: async () => ({ Status: 0, Answer: [{ type: 1, data: '1.2.3.4' }] }) };
+    }) as unknown as typeof fetch;
+    return { fetchFn, calls };
+  }
+
+  it('域名先 DoH 解析成 IP 再查 ip-api，并写回 server 缓存（不把域名直接发给 ip-api）', async () => {
+    const { cache, dump } = makeCache();
+    const { fetchFn, calls } = makeGeoFetch({ ip: { status: 'success', countryCode: 'HK' } });
+    const resolver = createIpGeoResolver(cache, fetchFn);
     expect(await resolver('hk.example.com')).toBe(countryDisplayName('HK'));
+    expect(calls[0].method).toBe('GET');
+    expect(calls[1].method).toBe('POST');
+    expect(JSON.stringify(calls[1].url) + String(calls[1].method)).not.toContain('hk.example.com');
+    expect(dump()['ip_geo:hk.example.com']).toContain(countryDisplayName('HK'));
   });
 
   it('returns null when ip-api fails', async () => {
     const { cache } = makeCache();
-    const resolver = createIpGeoResolver(cache, makeFetch(() => ({
-      status: 'fail',
-    })));
+    const { fetchFn } = makeGeoFetch({ ip: { status: 'fail' } });
+    const resolver = createIpGeoResolver(cache, fetchFn);
     expect(await resolver('unknown.example.com')).toBeNull();
   });
 
   it('returns null when countryCode not in table', async () => {
     const { cache } = makeCache();
     // ZZ 不存在于 COUNTRIES
-    const resolver = createIpGeoResolver(cache, makeFetch(() => ({
-      status: 'success', countryCode: 'ZZ',
-    })));
+    const { fetchFn } = makeGeoFetch({ ip: { status: 'success', countryCode: 'ZZ' } });
+    const resolver = createIpGeoResolver(cache, fetchFn);
     expect(await resolver('x.example.com')).toBeNull();
   });
 
   it('serves from cache and does not call ip-api again', async () => {
-    const { cache, dump } = makeCache();
-    let calls = 0;
-    const fetchMock = makeFetch((_url) => {
-      calls++;
-      return { status: 'success', countryCode: 'JP' };
+    const { cache } = makeCache({
+      'ip_geo:jp1.example.com': `${Date.now()}|${countryDisplayName('JP')}`,
     });
-    const resolver = createIpGeoResolver(cache, fetchMock);
-    const first = await resolver('jp1.example.com');
-    expect(first).toBe(countryDisplayName('JP'));
-    // 第二次 batchQuery 也会发起（纯 IP 批量不缓存节点级，但会复用 batch 内的缓存）
-    const second = await resolver('jp2.example.com');
-    expect(second).toBe(countryDisplayName('JP'));
-    // batchQuery 应被调用两次（每次都是独立批量请求）
-    // 由于 makeFetch 每次都会递增 calls，且两次调用不同 IP
-    expect(calls).toBeGreaterThanOrEqual(2);
-    // 缓存里应带时间戳
-    const stored = dump()['ip_geo:jp1.example.com'] as string;
-    expect(stored).toContain('|');
+    const { fetchFn, calls } = makeGeoFetch();
+    const resolver = createIpGeoResolver(cache, fetchFn);
+    expect(await resolver('jp1.example.com')).toBe(countryDisplayName('JP'));
+    expect(calls).toHaveLength(0);
   });
 
   it('returns null for empty server', async () => {
     const { cache } = makeCache();
-    const resolver = createIpGeoResolver(cache, makeFetch(() => ({
-      status: 'success', countryCode: 'HK',
-    })));
+    const { fetchFn } = makeGeoFetch();
+    const resolver = createIpGeoResolver(cache, fetchFn);
     expect(await resolver('')).toBeNull();
   });
 
@@ -89,21 +95,47 @@ describe('createIpGeoResolver', () => {
     const { cache, dump } = makeCache({
       'ip_geo:us.example.com': `1|__NULL__`, // 旧格式无时间戳，值为 __NULL__
     });
-    let calls = 0;
-    const fetchMock = makeFetch((_url) => {
-      calls++;
-      return { status: 'success', countryCode: 'US' };
-    });
-    const resolver = createIpGeoResolver(cache, fetchMock);
+    const { fetchFn } = makeGeoFetch({ ip: { status: 'success', countryCode: 'US' } });
+    const resolver = createIpGeoResolver(cache, fetchFn);
     // 应重查，不应命中缓存
     const r = await resolver('us.example.com');
     expect(r).toBe(countryDisplayName('US'));
-    expect(calls).toBeGreaterThanOrEqual(1);
     // 写入的新缓存不含 __NULL__
     const stored = dump()['ip_geo:us.example.com'] as string;
     expect(stored).toBeDefined();
     expect(stored).toContain('|');
     expect(stored).not.toContain('__NULL__');
+  });
+
+  it('v2.54.0 离线模式（请求路径）：缓存未命中直接返回 null，绝不发外网请求', async () => {
+    const { cache } = makeCache();
+    const { fetchFn, calls } = makeGeoFetch();
+    const resolver = createIpGeoResolver(cache, fetchFn, { offline: true });
+    expect(await resolver('hk.example.com')).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('v2.54.0 域名解析失败：返回 null 且不把域名发给 ip-api；负缓存期内不重复 DoH', async () => {
+    const { cache, dump } = makeCache();
+    const { fetchFn, calls } = makeGeoFetch({ dns: 'fail' });
+    const resolver = createIpGeoResolver(cache, fetchFn);
+    expect(await resolver('dead.example.com')).toBeNull();
+    expect(calls.every((c) => c.method === 'GET')).toBe(true); // 没有任何 ip-api POST
+    expect(dump()['dns_ip:dead.example.com']).toContain('__FAIL__');
+    const dohCallsAfterFirst = calls.length;
+    // 新 resolver 实例（模拟下一次请求）仍然命中负缓存，不再发 DoH
+    const second = createIpGeoResolver(cache, fetchFn);
+    expect(await second('dead.example.com')).toBeNull();
+    expect(calls.length).toBe(dohCallsAfterFirst);
+  });
+
+  it('纯 IP 节点（无缓存）直接发 ip-api 批量查询，不发 DoH', async () => {
+    const { cache } = makeCache();
+    const { fetchFn, calls } = makeGeoFetch({ ip: { status: 'success', countryCode: 'SG' } });
+    const resolver = createIpGeoResolver(cache, fetchFn);
+    expect(await resolver('1.2.3.4')).toBe(countryDisplayName('SG'));
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(0);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
   it('batchQuery does not write __NULL__ to cache on failure', async () => {

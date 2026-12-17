@@ -81,12 +81,15 @@ function diffNodes(oldNodes: Node[], newNodes: Node[]): DiffResult {
       const fields = ['name', 'server', 'port', 'protocol', 'password', 'uuid', 'tls', 'transport', 'flow', 'pbk', 'sid', 'sni', 'allowInsecure'];
       const isChanged = fields.some(f => oldNode[f as keyof Node] !== newNode[f as keyof Node]);
       
-      if (isChanged) {
-        // 变化节点：保留 original_address、first_seen_at
+      if (isChanged || oldNode.removed_at) {
+        // 变化节点（或此前已被移除、现在重新出现的节点）：保留 original_address、first_seen_at；
+        // v2.54.0：重新出现 = 复活，清掉墓碑标记，避免永远被 removed_at 过滤掉。
         changedNodes.push({
           ...newNode,
           original_address: oldNode.original_address ?? oldNode.server,
           first_seen_at: oldNode.first_seen_at ?? Date.now(),
+          removed_at: null,
+          status: 'active',
         });
       } else {
         unchanged++;
@@ -97,7 +100,7 @@ function diffNodes(oldNodes: Node[], newNodes: Node[]): DiffResult {
   // 删除（tombstone：标记 removed_at，不物理删除）
   for (const [fp, oldNode] of oldMap) {
     if (!newMap.has(fp)) {
-      removedNodes.push({ ...oldNode, removed_at: Date.now(), status: 'removed' as const });
+      removedNodes.push({ ...oldNode, removed_at: oldNode.removed_at ?? Date.now(), status: 'removed' as const });
     }
   }
   
@@ -112,15 +115,31 @@ function diffNodes(oldNodes: Node[], newNodes: Node[]): DiffResult {
   };
 }
 
+/** 墓碑保留时长：超过后从存储数组中剪除，避免轮换订阅让节点数组无限增长 */
+const TOMBSTONE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 function mergeNodes(oldNodes: Node[], diff: DiffResult): Node[] {
   const result: Node[] = [];
   const removedFps = new Set(diff.removedNodes.map(nodeFingerprint));
+  const now = Date.now();
   
   // 保留未删除的旧节点（保留 original_address/first_seen_at/status）
   for (const oldNode of oldNodes) {
     if (!removedFps.has(nodeFingerprint(oldNode))) {
       result.push(oldNode);
     }
+  }
+
+  // v2.54.0：消失的节点写入墓碑（removed_at）而不是物理删除。
+  // 旧实现从未把 diff.removedNodes 合并回结果，注释里的 tombstone 分支从未生效：
+  // 订阅源临时返回残缺（解析异常/源站抖动）会直接丢掉节点及其健康/锁定关联。
+  const oldByFp = new Map(oldNodes.map((n) => [nodeFingerprint(n), n]));
+  for (const removed of diff.removedNodes) {
+    const fp = nodeFingerprint(removed);
+    const base = oldByFp.get(fp) ?? removed;
+    const tombAt = base.removed_at ?? removed.removed_at ?? now;
+    if (base.removed_at && now - base.removed_at > TOMBSTONE_RETENTION_MS) continue;
+    result.push({ ...base, removed_at: tombAt, status: 'removed' as const });
   }
   
   // 添加新增节点

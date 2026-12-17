@@ -116,16 +116,18 @@ async function smartRename(
   }
 }
 
-/** node 名 → 健康得分（地理组内排序用，未知分返回 undefined 靠后） */
+/** node 名 → 健康得分（地理组内排序用，未知分返回 undefined 靠后）。
+ *  v2.54.0：先用 Map 建索引，避免在排序比较器里做 O(n) 的 nodes.find（463 节点约 2M 次比较）。 */
 function buildScoreOf(
   nodes: Node[],
   healthByFp: Map<string, NodeHealthLatest>
 ): (name: string) => number | undefined {
-  return (name: string) => {
-    const n = nodes.find((x) => x.name === name);
-    const h = n ? healthByFp.get(nodeFingerprint(n)) : undefined;
-    return h ? h.score : undefined;
-  };
+  const byName = new Map<string, number>();
+  for (const n of nodes) {
+    const h = healthByFp.get(nodeFingerprint(n));
+    if (h) byName.set(n.name, h.score);
+  }
+  return (name: string) => byName.get(name);
 }
 
 /**
@@ -292,12 +294,34 @@ export const DEFAULT_NODE_DROP_LATENCY_MS = DEFAULT_CORE_DROP_LATENCY_MS;
  * v2.50.0 起测速改为 mihomo 核心 HTTP 延迟，阈值范围放宽到 500–10000ms，默认 3000ms。
  * 缺失 / 非数字 / 越界 → 回退默认值，不静默返回 0。
  */
-async function readDropLatencyMs(repos: Repositories): Promise<number> {
+export async function readDropLatencyMs(repos: Pick<Repositories, 'settings'>): Promise<number> {
   const raw = await repos.settings.get(CORE_DROP_LATENCY_KEY);
   if (raw === null || raw === undefined) return DEFAULT_CORE_DROP_LATENCY_MS;
   const v = Number(raw);
   if (!Number.isFinite(v) || v < 500 || v > 10000) return DEFAULT_CORE_DROP_LATENCY_MS;
   return v;
+}
+
+/**
+ * 由健康快照 + 阈值计算「已抛弃」指纹（v2.54.0 抽成纯函数）。
+ * /api/nodes、dashboard 等调用方可以一次 getAllNodeHealth 复用同一份快照，不再各自重复扫描。
+ */
+export function droppedFingerprintsFromHealth(
+  health: NodeHealthLatest[],
+  thresholdMs: number
+): string[] {
+  const dropped: string[] = [];
+  for (const h of health) {
+    // 规则①：状态机确认失效（连续失败 ≥3 轮）
+    if (h.statusMachine === 'disabled') {
+      dropped.push(h.fingerprint);
+      continue;
+    }
+    // 规则②：慢节点阈值（独立筛选，不触碰健康状态）
+    const latency = nodeLatencyMs(h);
+    if (latency !== null && latency > thresholdMs) dropped.push(h.fingerprint);
+  }
+  return dropped;
 }
 const SELECTED_RULES_KEY = 'selected_rules';
 const CUSTOM_RULES_KEY = 'custom_rules';
@@ -541,18 +565,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
     async getDroppedNodes(): Promise<string[]> {
       const health = await getAllNodeHealth(kv);
       const threshold = await readDropLatencyMs(repos);
-      const dropped: string[] = [];
-      for (const h of health) {
-        // 规则①：状态机确认失效（连续失败 ≥3 轮）
-        if (h.statusMachine === 'disabled') {
-          dropped.push(h.fingerprint);
-          continue;
-        }
-        // 规则②：慢节点阈值（独立筛选，不触碰健康状态）
-        const latency = nodeLatencyMs(h);
-        if (latency !== null && latency > threshold) dropped.push(h.fingerprint);
-      }
-      return dropped;
+      return droppedFingerprintsFromHealth(health, threshold);
     },
 
     /**
@@ -610,11 +623,18 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
         }
       }
 
-      // ---- 4. 清理历史保留期之外的数据（兼顾升级前没有 SQLite TTL 的旧记录） ----
+      // ---- 4. 清理历史保留期之外的数据（兼顾升级前没有 SQLite TTL 的旧记录）；
+      //      v2.54.0：已退出有效节点池的指纹（订阅轮换产生的孤儿）历史只保留 24 小时，
+      //      不再让它们占满 30 天窗口（实测 463 个当前节点对应 12,576 个历史指纹 / 41k 行）。
       const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      const orphanCutoff = Date.now() - 24 * 60 * 60 * 1000;
       for (const { key } of historyKeys) {
         const timestamp = Number(key.slice(key.lastIndexOf(':') + 1));
-        if (!Number.isFinite(timestamp) || timestamp >= cutoff) continue;
+        if (!Number.isFinite(timestamp)) continue;
+        const fp = key.slice('health:hist:'.length, key.lastIndexOf(':'));
+        const expired = timestamp < cutoff;
+        const orphanOld = !validFps.has(fp) && timestamp < orphanCutoff;
+        if (!expired && !orphanOld) continue;
         try {
           await kv.delete(key);
           removed++;
@@ -637,7 +657,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
       const ipGeoResolver = createIpGeoResolver({
         get: (k) => repos.settings.get(k),
         set: (k, v, ttl) => repos.settings.set(k, v, ttl ? { expirationTtl: ttl } : undefined),
-      }, geoFetch);
+      }, geoFetch, { offline: true });
       await smartRename(copy, ipGeoResolver, new Set(await this.getLockedNodes()));
       return copy;
     },
@@ -662,7 +682,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
       const ipGeoResolver = createIpGeoResolver({
         get: (k) => repos.settings.get(k),
         set: (k, v, ttl) => repos.settings.set(k, v, ttl ? { expirationTtl: ttl } : undefined),
-      }, geoFetch);
+      }, geoFetch, { offline: true });
       const healthList = await getAllNodeHealth(kv);
       const healthByFp = new Map<string, NodeHealthLatest>(healthList.map(h => [h.fingerprint, h]));
       const lockedSet = new Set(await this.getLockedNodes());
@@ -741,7 +761,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
         const ipGeoResolver = createIpGeoResolver({
           get: (k) => repos.settings.get(k),
           set: (k, v, ttl) => repos.settings.set(k, v, ttl ? { expirationTtl: ttl } : undefined),
-        }, geoFetch);
+        }, geoFetch, { offline: true });
         await smartRename(statusNodes, ipGeoResolver, locked);
       }
 

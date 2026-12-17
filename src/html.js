@@ -3865,6 +3865,11 @@ let _progressTimer = null;      // 已用时间计时器
 let _progressHideTimer = null;  // 自动关闭延时（必须可取消，否则会关掉下一轮刚打开的窗口）
 let _progressElapsed = 0;
 let _taskBusy = false;          // 前端任务并发守卫（不依赖按钮禁用）
+let _probePollTimer = null;     // v2.54.0：测速后台任务轮询定时器
+
+function stopProbePolling() {
+  if (_probePollTimer) { clearTimeout(_probePollTimer); _probePollTimer = null; }
+}
 
 function fmtClock(sec) {
   const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -6029,19 +6034,65 @@ function updateCountryGroupButton() {
 
 // ⚡ 立即测速：mihomo 核心真实测速（全部协议，含 UDP）
 // 任务窗口：running → success/failed，结果保留在窗口内，仅右上角 X 关闭
+// v2.54.0：测速改为后端后台任务（POST 立即返回 job，前端轮询 /nodes/probe/status 展示
+// 已完成 x / total），不再让浏览器等满 180s 后误判失败；已有任务在跑时直接附着到当前任务。
+function renderProbeJobProgress(job) {
+  const st = document.getElementById('progressStatus');
+  if (!st || !job) return;
+  if (job.status === 'queued') {
+    st.textContent = '排队中（等待当前测速结束）…';
+  } else if (job.status === 'running') {
+    st.textContent = job.total > 0
+      ? \`核心测速中… 已完成 \${job.completed} / \${job.total}\`
+      : '核心测速中…';
+  }
+}
+
 async function probeAllNodes() {
-  const outcome = await runNodeTask({
-    title: '⚡ 正在通过 mihomo 核心测速…',
-    successTitle: '⚡ 核心测速完成',
-    failedTitle: '⚡ 核心测速未完成',
-    capMs: 180000,
-    // 接口与调用方式保持原样
-    fn: () => api('/nodes/probe', { method: 'POST', timeout: 180000 }),
-    renderSuccess: renderProbeResult,
-  });
-  if (!outcome.ok) return; // 结果（或失败原因）已保留在窗口内
-  // 结果已展示，再做非关键刷新；刷新失败不影响已展示的结果
-  try { await loadNodes(true); } catch (e) { /* loadNodes 内部已提示 */ }
+  if (_taskBusy) return;
+  _taskBusy = true;
+  setNodeTaskButtonsDisabled(true);
+  showProgress('⚡ 正在通过 mihomo 核心测速…', 600000, { indeterminate: true, status: '正在启动测速任务…' });
+  let finished = false;
+  const finish = (state, html, statusText, title) => {
+    if (finished) return;
+    finished = true;
+    stopProbePolling();
+    finishTaskWindow(state, html, statusText, title);
+    _taskBusy = false;
+    setNodeTaskButtonsDisabled(false);
+  };
+  const handleJob = (job) => {
+    if (!job) return;
+    renderProbeJobProgress(job);
+    if (job.status === 'done') {
+      const payload = { stats: job.stats || {}, nodeCount: job.total };
+      finish('success', renderProbeResult(payload), '✅ 已完成', '⚡ 核心测速完成');
+      loadNodes(true).catch(() => {});
+    } else if (job.status === 'error') {
+      finish('failed', renderTaskFailure(new Error(job.error || '测速失败')), '❌ 未完成', '⚡ 核心测速未完成');
+    }
+  };
+  try {
+    const start = await api('/nodes/probe', { method: 'POST', timeout: 15000 });
+    const initialJob = (start && start.data && start.data.job) || null;
+    renderProbeJobProgress(initialJob);
+    if (initialJob) handleJob(initialJob);
+    const poll = async () => {
+      if (finished) return;
+      try {
+        const res = await api('/nodes/probe/status', { timeout: 15000 });
+        const job = res && res.data && res.data.job;
+        handleJob(job);
+      } catch (e) {
+        // 单次轮询失败（网络瞬断等）不终止任务，下一轮继续
+      }
+      if (!finished) _probePollTimer = setTimeout(poll, 1000);
+    };
+    if (!finished) _probePollTimer = setTimeout(poll, 800);
+  } catch (e) {
+    finish('failed', renderTaskFailure(e), '❌ 未完成', '⚡ 核心测速未完成');
+  }
 }
 
 /** 单独测速：只跑一个节点，避免全量测速的资源开销 */

@@ -386,6 +386,30 @@ export interface HealthStorage {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   delete(key: string): Promise<void>;
   list(prefix: string): Promise<{ key: string }[]>;
+  /** 可选批量取值（v2.54.0）：SqliteAdapter / MemoryKvAdapter 提供，测试替身未实现时回退 list + get */
+  listValues?(prefix: string): Promise<{ key: string; value: string }[]>;
+}
+
+/**
+ * 某指纹的历史键前缀。
+ * 注意：`health:hist:{fp}:` 作为字符串前缀可能同时命中「指纹以 {fp} 开头」的节点
+ * （例如 server:port:vless 与 server:port:vless:xhttp 共用前缀），
+ * 因此必须再用「剩余部分是否为纯数字时间戳」做精确过滤。
+ */
+function historyPrefixOf(fingerprint: string): string {
+  return `${KV_KEYS.healthHistory(fingerprint, 0).split(':').slice(0, -1).join(':')}:`;
+}
+
+/** 读取某指纹的精确历史键（排除前缀相同的其他指纹，如 ...:vless 与 ...:vless:xhttp） */
+async function listHistoryKeys(storage: HealthStorage, fingerprint: string): Promise<string[]> {
+  const prefix = historyPrefixOf(fingerprint);
+  const keys = await storage.list(prefix);
+  const out: string[] = [];
+  for (const k of keys) {
+    const rest = k.key.slice(prefix.length);
+    if (/^\d+$/.test(rest)) out.push(k.key);
+  }
+  return out;
 }
 
 /**
@@ -489,9 +513,55 @@ export interface ProbeAllOptions {
   full?: boolean;
   /** true = 不更新增量测速元数据（单节点测速使用，避免打乱全量/增量节奏） */
   skipMemo?: boolean;
+  /** 内部：本轮实际要测的节点数（后台任务展示进度用） */
+  onTotal?: (total: number) => void;
+  /** 内部：每完成一个节点的核心测速即回调（后台任务展示进度用） */
+  onOutcome?: (outcome: CoreProbeOutcome) => void;
 }
 
-let probeAllNodesInflight: Promise<ProbeAllResult> | null = null;
+export type ProbeJobStatus = 'queued' | 'running' | 'done' | 'error';
+
+export interface ProbeJobView {
+  id: string;
+  kind: 'full' | 'single';
+  status: ProbeJobStatus;
+  startedAt: number;
+  runStartedAt: number | null;
+  finishedAt: number | null;
+  total: number;
+  completed: number;
+  stats: ProbeAllStats | null;
+  error: string | null;
+}
+
+let activeProbeJob: ProbeJobView | null = null;
+
+function snapshotJob(job: ProbeJobView): ProbeJobView {
+  return { ...job, stats: job.stats ? { ...job.stats } : null };
+}
+
+// ===== 串行执行槽（v2.54.0）=====
+// 所有探测（自动增量/全量、手动全量任务、单节点测速）共用一条严格 FIFO 队列：
+// 同一时刻只有一个探测在写健康历史，避免「同一网络事实被写成多轮」。
+// 旧 latch 的缺陷：多个并发调用都挂在同一个 Promise 上 → 第一轮结束后它们会并发跑
+// 各自的下一轮；且手动调用会无限排队（浏览器早已超时，服务端还在继续跑）。
+let probeTail: Promise<unknown> = Promise.resolve();
+let probeInFlight = 0;
+
+function enqueueProbeTask<T>(fn: () => Promise<T>): Promise<T> {
+  probeInFlight++;
+  const run = probeTail.then(fn, fn);
+  probeTail = run.then(
+    () => { probeInFlight--; },
+    () => { probeInFlight--; }
+  );
+  return run;
+}
+
+/** 是否有探测任务在排队/执行（单节点测速据此快速返回 409，而不是干等 40s 超时） */
+export function isProbeBusy(): boolean {
+  return probeInFlight > 0;
+}
 
 export function probeAllNodes(
   nodes: Node[],
@@ -499,13 +569,61 @@ export function probeAllNodes(
   windowHours?: number,
   opts?: ProbeAllOptions
 ): Promise<ProbeAllResult> {
-  if (probeAllNodesInflight) {
-    return probeAllNodesInflight.then(() => doProbeAllNodes(nodes, storage, windowHours, opts));
+  return enqueueProbeTask(() => doProbeAllNodes(nodes, storage, windowHours, opts));
+}
+
+/**
+ * 手动全量测速：后台任务（v2.54.0）。
+ * 立即返回 job，前端轮询 getProbeJob() 取进度/结果。已有任务在跑时不排队第二轮，
+ * 直接返回正在运行的任务（started=false）。
+ */
+export function startProbeJob(
+  nodes: Node[],
+  storage: HealthStorage,
+  opts?: ProbeAllOptions
+): { started: boolean; job: ProbeJobView } {
+  if (activeProbeJob && (activeProbeJob.status === 'queued' || activeProbeJob.status === 'running')) {
+    return { started: false, job: snapshotJob(activeProbeJob) };
   }
-  probeAllNodesInflight = doProbeAllNodes(nodes, storage, windowHours, opts).finally(() => {
-    probeAllNodesInflight = null;
-  });
-  return probeAllNodesInflight;
+  const job: ProbeJobView = {
+    id: `probe-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    kind: 'full',
+    status: 'queued',
+    startedAt: Date.now(),
+    runStartedAt: null,
+    finishedAt: null,
+    total: nodes.length,
+    completed: 0,
+    stats: null,
+    error: null,
+  };
+  activeProbeJob = job;
+  void enqueueProbeTask(async () => {
+    job.status = 'running';
+    job.runStartedAt = Date.now();
+    try {
+      const res = await doProbeAllNodes(nodes, storage, undefined, {
+        ...opts,
+        full: opts?.full ?? true,
+        onTotal: (total) => { job.total = total; job.completed = 0; },
+        onOutcome: () => { job.completed += 1; },
+      });
+      job.stats = res.stats;
+      job.completed = res.stats.total;
+      job.status = 'done';
+    } catch (e) {
+      job.status = 'error';
+      job.error = (e as Error).message;
+    } finally {
+      job.finishedAt = Date.now();
+    }
+  }).catch(() => { /* 内部已捕获；兜底避免未处理拒绝 */ });
+  return { started: true, job: snapshotJob(job) };
+}
+
+/** 最近一次（或正在进行的）手动测速任务；无任务返回 null */
+export function getProbeJob(): ProbeJobView | null {
+  return activeProbeJob ? snapshotJob(activeProbeJob) : null;
 }
 
 /** 节点连通性相关字段的稳定哈希（增量测速判断节点是否变化） */
@@ -603,24 +721,30 @@ async function selectNodesToProbe(
   return { nodes: selected, full: false };
 }
 
-/** 更新增量测速元数据（只记录本轮实际测过的节点） */
+/**
+ * 更新增量测速元数据（v2.54.0：只把真正拿到 alive/dead 结果的节点记为已测）。
+ * 旧实现把 testNodes 全部写入（含核心启动失败产生的 unknown）→ 失败节点会被增量
+ * 选择逻辑当成「已测过」跳过，最长 6 小时才会重测。未知结果现在从 memo 中删除，
+ * 下一轮增量会再次选中它们。
+ */
 async function updateProbeMemo(
   storage: HealthStorage,
   allNodes: Node[],
   testedNodes: Node[],
+  results: ProbeResult[],
   full: boolean
 ): Promise<void> {
   try {
-    if (full) {
-      const hashes: Record<string, string> = {};
-      for (const n of allNodes) hashes[nodeFingerprint(n)] = nodeConnectivityHash(n);
-      await storage.put(PROBE_TESTED_HASHES_KEY, JSON.stringify(hashes));
-      await storage.put(PROBE_LAST_FULL_KEY, String(Date.now()));
-    } else {
-      const hashes = await readJsonObject(storage, PROBE_TESTED_HASHES_KEY);
-      for (const n of testedNodes) hashes[nodeFingerprint(n)] = nodeConnectivityHash(n);
-      await storage.put(PROBE_TESTED_HASHES_KEY, JSON.stringify(hashes));
+    const ok = new Set(results.filter((r) => r.status !== 'unknown').map((r) => r.fingerprint));
+    const hashes: Record<string, string> = full ? {} : await readJsonObject(storage, PROBE_TESTED_HASHES_KEY);
+    const targets = full ? allNodes : testedNodes;
+    for (const n of targets) {
+      const fp = nodeFingerprint(n);
+      if (ok.has(fp)) hashes[fp] = nodeConnectivityHash(n);
+      else delete hashes[fp];
     }
+    await storage.put(PROBE_TESTED_HASHES_KEY, JSON.stringify(hashes));
+    if (full) await storage.put(PROBE_LAST_FULL_KEY, String(Date.now()));
   } catch {
     // 增量元数据写入失败不影响本轮结果
   }
@@ -655,10 +779,14 @@ async function doProbeAllNodes(
 
   // 增量：只测新增/变化节点；每 6 小时或手动触发时全量。
   const { nodes: testNodes, full } = await selectNodesToProbe(nodes, storage, opts?.full);
+  opts?.onTotal?.(testNodes.length);
   const results: ProbeResult[] = [];
 
   if (testNodes.length > 0) {
-    const core = await runCoreProbe(testNodes, { testUrls: await readCoreTestUrls(storage) });
+    const core = await runCoreProbe(testNodes, {
+      testUrls: await readCoreTestUrls(storage),
+      onOutcome: opts?.onOutcome,
+    });
     results.push(...core.outcomes.map(mapCoreOutcome));
     if (!core.coreOk && core.error) {
       console.warn(`[Probe] 核心测速未完全成功: ${core.error}`);
@@ -674,12 +802,12 @@ async function doProbeAllNodes(
       continue;
     }
 
-    // 读取历史用于评分和状态机
-    const historyKeys = await storage.list(`${KV_KEYS.healthHistory(result.fingerprint, 0).split(':').slice(0, -1).join(':')}:`);
+    // 读取历史用于评分和状态机（按指纹精确匹配，避免 ...:vless 误读 ...:vless:xhttp 的历史）
+    const historyKeys = await listHistoryKeys(storage, result.fingerprint);
     const history: NodeHealthHistory[] = [];
 
     for (const k of historyKeys) {
-      const raw = await storage.get(k.key);
+      const raw = await storage.get(k);
       if (raw) {
         try {
           history.push(JSON.parse(raw));
@@ -747,9 +875,9 @@ async function doProbeAllNodes(
     }
   }
 
-  // 更新增量测速元数据（只记录本轮实际测过的节点；单节点测速跳过，避免打乱全量节奏）
+  // 更新增量测速元数据（只记录本轮真正拿到结果的节点；单节点测速跳过，避免打乱全量节奏）
   if (!opts?.skipMemo) {
-    await updateProbeMemo(storage, nodes, testNodes, full);
+    await updateProbeMemo(storage, nodes, testNodes, results, full);
   }
 
   // 清理 30 天前历史
@@ -794,14 +922,14 @@ async function cleanupOldHistory(storage: HealthStorage, fingerprints: string[])
   const cutoff = Date.now() - HEALTH_HISTORY_TTL_MS;
   
   for (const fp of fingerprints) {
-    const keys = await storage.list(`${KV_KEYS.healthHistory(fp, 0).split(':').slice(0, -1).join(':')}:`);
-    
+    const keys = await listHistoryKeys(storage, fp);
+
     for (const k of keys) {
       // key 格式: health:hist:{fingerprint}:{timestamp}
-      const tsStr = k.key.split(':').pop();
+      const tsStr = k.split(':').pop();
       const ts = Number(tsStr);
       if (ts && ts < cutoff) {
-        await storage.delete(k.key);
+        await storage.delete(k);
       }
     }
   }
@@ -831,14 +959,14 @@ export async function getNodeHealthHistory(
   storage: HealthStorage,
   limit: number = 100
 ): Promise<NodeHealthHistory[]> {
-  const keys = await storage.list(`${KV_KEYS.healthHistory(fingerprint, 0).split(':').slice(0, -1).join(':')}:`);
+  const keys = await listHistoryKeys(storage, fingerprint);
   const history: NodeHealthHistory[] = [];
   
   // 按时间倒序
-  const sortedKeys = keys.sort((a, b) => b.key.localeCompare(a.key)).slice(0, limit);
+  const sortedKeys = keys.sort((a, b) => b.localeCompare(a)).slice(0, limit);
   
   for (const k of sortedKeys) {
-    const raw = await storage.get(k.key);
+    const raw = await storage.get(k);
     if (raw) {
       try {
         history.push(JSON.parse(raw));
@@ -849,11 +977,20 @@ export async function getNodeHealthHistory(
   return history;
 }
 
-/** 获取所有节点的最新健康快照 */
+/** 获取所有节点的最新健康快照（v2.54.0：有 listValues 时一次范围查询取回全部值） */
 export async function getAllNodeHealth(
   storage: HealthStorage
 ): Promise<NodeHealthLatest[]> {
   const health: NodeHealthLatest[] = [];
+  if (typeof storage.listValues === 'function') {
+    const rows = await storage.listValues('health:latest:');
+    for (const row of rows) {
+      try {
+        health.push(JSON.parse(row.value));
+      } catch {}
+    }
+    return health;
+  }
   const keys = await storage.list('health:latest:');
   
   for (const k of keys) {

@@ -19,6 +19,13 @@
 
 仪表盘数据包含 `failedSubscriptions`，表示启用且最近一次更新失败的订阅数，供首页关注概览定位问题。
 
+## 节点测速接口（v2.54.0 起为后台任务）
+
+- `POST /api/nodes/probe`：启动全量测速任务，立即返回 `{ started, job }`；`job` 结构为 `{ id, kind, status, startedAt, runStartedAt, finishedAt, total, completed, stats, error }`，`status` 取 `queued` / `running` / `done` / `error`。已有任务在排队或执行时不启动新任务（`started: false`，返回当前任务），不会排队第二轮。
+- `GET /api/nodes/probe/status`：返回 `{ job }`（最近一次手动测速任务，无任务时 `job: null`），供前端轮询进度与结果；`stats` 字段与旧同步响应相同（`total/alive/dead/unknown/suspect/disabled/avgLatency/minLatency`）。
+- `POST /api/nodes/probe/one`：单节点测速；有测速任务进行中时返回 `409 PROBE_BUSY`，不等待。
+- 健康历史读取按指纹精确匹配（`server:port:vless` 不会读到 `server:port:vless:xhttp` 的记录）。`GET /api/nodes` 的 `stats.dropLatencyMs` 读取 `core_drop_latency_ms`，与抛弃判定同口径。
+
 `GET /api/meta/check-upgrade` 在页面打开或刷新时从 GitHub Releases Atom 源读取版本；该接口及浏览器请求均禁用缓存，并对上游请求设置 5 秒超时。GitHub 不可达时返回 `checked: false`，前端应显示暂时无法检查。
 
 ## 代理相关字段

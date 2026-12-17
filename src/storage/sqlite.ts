@@ -35,6 +35,8 @@ export class SqliteAdapter implements KVStorage {
   private readonly deleteStmt;
   private readonly listRangeStmt;
   private readonly listFromStmt;
+  private readonly listValuesRangeStmt;
+  private readonly listValuesFromStmt;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -63,6 +65,13 @@ export class SqliteAdapter implements KVStorage {
     );
     this.listFromStmt = this.db.prepare(
       `SELECT key FROM kv WHERE key >= ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
+    );
+    // v2.54.0：一次范围查询取回 key+value，替代 list + 逐 key get 的 N+1 读。
+    this.listValuesRangeStmt = this.db.prepare(
+      `SELECT key, value FROM kv WHERE key >= ? AND key < ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
+    );
+    this.listValuesFromStmt = this.db.prepare(
+      `SELECT key, value FROM kv WHERE key >= ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY key`
     );
   }
 
@@ -111,6 +120,12 @@ export class SqliteAdapter implements KVStorage {
     const upper = prefixUpperBound(prefix);
     if (upper === null) return this.listFromStmt.all(prefix, Date.now()) as { key: string }[];
     return this.listRangeStmt.all(prefix, upper, Date.now()) as { key: string }[];
+  }
+
+  async listValues(prefix: string): Promise<{ key: string; value: string }[]> {
+    const upper = prefixUpperBound(prefix);
+    if (upper === null) return this.listValuesFromStmt.all(prefix, Date.now()) as { key: string; value: string }[];
+    return this.listValuesRangeStmt.all(prefix, upper, Date.now()) as { key: string; value: string }[];
   }
 
   /** 关闭数据库（进程退出前调用，确保 WAL 落盘） */

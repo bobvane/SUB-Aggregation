@@ -30,6 +30,9 @@ const IP_GEO_CACHE_MS = 30 * 24 * 60 * 60 * 1000; // 30 天缓存
 // 订阅更新/手动重检/每分钟 cron 重试会重复消耗 Google/Cloudflare DoH 配额。
 const DNS_CACHE_KEY_PREFIX = 'dns_ip:';
 const DNS_CACHE_MS = 6 * 60 * 60 * 1000; // 6 小时
+// v2.54.0：解析失败负缓存（失败不写缓存会让每分钟的 GeoRetry 对已消失的域名反复发 DoH）
+const DNS_NEGATIVE_CACHE_MS = 60 * 60 * 1000; // 1 小时
+const DNS_NEGATIVE_MARK = '__FAIL__';
 
 // DoH 端点：Google + Cloudflare 双选，任一成功即可
 const DOH_ENDPOINTS = [
@@ -84,15 +87,24 @@ export async function resolveDomainToIP(
   const stats = opts?.stats;
   const cacheKey = DNS_CACHE_KEY_PREFIX + server;
 
-  // 0. DNS 缓存（v2.38.6）：6 小时内同一 server 不重复发 DoH
+  // 0. DNS 缓存（v2.38.6）：6 小时内同一 server 不重复发 DoH；
+  //    v2.54.0：解析失败也写负缓存（1 小时内不再发 DoH）
   if (cache) {
     try {
       const raw = await cache.get(cacheKey);
       if (raw) {
         const [ts, ip] = raw.split('|');
-        if (ts && ip && Date.now() - Number(ts) < DNS_CACHE_MS && isPureIP(ip)) {
-          if (stats) stats.dnsCached++;
-          return ip;
+        if (ts && ip) {
+          const age = Date.now() - Number(ts);
+          if (ip === DNS_NEGATIVE_MARK) {
+            if (age < DNS_NEGATIVE_CACHE_MS) {
+              if (stats) stats.dnsCached++;
+              return null;
+            }
+          } else if (age < DNS_CACHE_MS && isPureIP(ip)) {
+            if (stats) stats.dnsCached++;
+            return ip;
+          }
         }
       }
     } catch {
@@ -133,6 +145,14 @@ export async function resolveDomainToIP(
       }
     } catch {
       // 下一个端点
+    }
+  }
+  // v2.54.0：两个 DoH 端点都失败 → 写负缓存，避免后续每分钟/每次重试重复 DoH
+  if (cache) {
+    try {
+      await cache.set(cacheKey, `${Date.now()}|${DNS_NEGATIVE_MARK}`, DNS_NEGATIVE_CACHE_MS / 1000);
+    } catch {
+      // 写负缓存失败不影响本次结果
     }
   }
   return null;
@@ -542,11 +562,22 @@ export async function deactivateGeoRetry(
   await setGeoRetryGate(settings, { ts: Date.now(), count: 0, active: false });
 }
 
+export interface IpGeoResolverOptions {
+  /**
+   * true = 纯缓存模式（v2.54.0）：只读缓存，未命中直接返回 null，绝不发外网请求。
+   * 用于 /api/nodes、配置生成、output-status 等请求路径：外网查询统一由 prewarmIpGeo
+   * （订阅更新 / 手动重检 / 定时重试）完成，请求路径不再被 ip-api 限流拖慢数秒。
+   */
+  offline?: boolean;
+}
+
 /** 创建纯 IP 地理定位 resolver */
 export function createIpGeoResolver(
   cache: IpGeoCache,
-  fetchFn: FetchFn = fetch
+  fetchFn: FetchFn = fetch,
+  options: IpGeoResolverOptions = {}
 ): (server: string) => Promise<string | null> {
+  const offline = options.offline === true;
   // 用于批量查询的内存缓存，过期清理（LRU 风格，简单实现）
   const batchCache = new Map<string, { country: string | null; ts: number }>();
 
@@ -560,7 +591,7 @@ export function createIpGeoResolver(
       return cached.country;
     }
 
-    // 2. 查持久化缓存
+    // 2. 查持久化缓存（ip_geo:{server}，prewarm 回写）
     try {
       const persisted = await cache.get(cacheKey);
       if (persisted) {
@@ -587,11 +618,30 @@ export function createIpGeoResolver(
       // 缓存不可用不阻塞
     }
 
-    // 3. 批量查询 IP（每个请求最多 100 个 IP）
-    // 注意：这里为了简化，实现为每次查询都发一个批量请求，生产环境可以做请求合并
-    const ips = [server];
-    const map = await batchQuery(ips, cache, fetchFn);
-    const country = map.get(server) || null;
+    // 3. 纯缓存模式（请求路径）：未命中不再外发查询
+    if (offline) return null;
+
+    // 4. 外网查询（预热 / 手动重检路径）。
+    //    v2.54.0：域名节点先走 DoH（含 DNS 缓存与失败负缓存）解析出 IP，绝不把域名直接
+    //    发给 ip-api（旧实现把无法解析的域名逐个串行发 15 次/分钟，每次 0.3s，请求被拖慢 4.5s）。
+    let lookupIp = server;
+    if (!isPureIP(server)) {
+      const resolved = await resolveDomainToIP(server, fetchFn, { cache });
+      if (!resolved) {
+        batchCache.set(cacheKey, { country: null, ts: Date.now() });
+        return null;
+      }
+      lookupIp = resolved;
+    }
+    const map = await batchQuery([lookupIp], cache, fetchFn);
+    const country = map.get(lookupIp) || null;
+    if (country) {
+      try {
+        await cache.set(cacheKey, `${Date.now()}|${country}`, IP_GEO_CACHE_MS / 1000);
+      } catch {
+        // 写缓存失败不影响本次解析
+      }
+    }
     batchCache.set(cacheKey, { country, ts: Date.now() });
 
     return country;

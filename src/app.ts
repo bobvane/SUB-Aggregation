@@ -261,7 +261,7 @@ export async function runScheduled(
       const gate = await getGeoRetryGate(repos.settings);
       if (!gate.active) return;
 
-      const allNodes = deduplicateNodes(await repos.nodes.getAll());
+      const allNodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
       const servers = geoLookupServers(allNodes);
       if (servers.length === 0) {
         await deactivateGeoRetry(repos.settings);
@@ -376,7 +376,7 @@ export async function runScheduled(
   // 异步执行，不阻塞订阅更新流程
   try {
     const { probeAllNodes } = await import('@/services/node-probe.service');
-    const allNodes = deduplicateNodes(await repos.nodes.getAll());
+    const allNodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
     // 后台触发，不等待结果
     probeAllNodes(allNodes, kv).catch((e) => {
       console.warn(`[SubAutoUpdate] 节点测活触发失败(后台,不阻塞): ${(e as Error).message}`);
@@ -390,7 +390,7 @@ export async function runScheduled(
   //          预热后若有未识别 IP 则激活 GeoRetry 门闩，唤醒每分钟 cron 继续重查
   try {
     const { prewarmIpGeo, filterUnlocatedServers, activateGeoRetry, geoLookupServers } = await import('@/services/ip-geo.service');
-    const allNodes = deduplicateNodes(await repos.nodes.getAll());
+    const allNodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
     const servers = geoLookupServers(allNodes);
     if (servers.length > 0) {
       const ipGeoCache = { get: (k: string) => repos.settings.get(k), set: (k: string, v: string, ttl?: number) => repos.settings.set(k, v, ttl ? { expirationTtl: ttl } : undefined) };

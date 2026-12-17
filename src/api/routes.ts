@@ -16,7 +16,7 @@ import { SubscriptionService } from '@/services/subscription.service';
 import { ConfigService } from '@/services/config.service';
 import { requireAuth, errorHandler, readBody, AppError, ERRORS, getToken } from './middleware';
 import { rateLimit, createKvRateLimit } from './rate-limit';
-import { nodeToLink } from '@/services/config.service';
+import { nodeToLink, readDropLatencyMs, droppedFingerprintsFromHealth } from '@/services/config.service';
 import { nodeFingerprint } from '@/models/node';
 import { deduplicateNodes } from '@/parser';
 import { COUNTRIES, countryFlag } from '@/data/country-codes';
@@ -311,16 +311,21 @@ export function createApp(deps: AppDeps): Hono {
   const buildDashboard = async () => {
     const subs = await subscriptions.list();
     // 两种口径各取一次（并行）：enabled=启用订阅的节点，all=含停用订阅的全部节点（用户 2026-09-24）
+    // v2.54.0：removed_at 墓碑节点不参与统计（与节点列表口径一致）
     const [nodes, allNodes] = await Promise.all([repos.nodes.getAll(), repos.nodes.getAll(true)]);
+    const activeNodes = nodes.filter(n => !n.removed_at);
+    const activeAll = allNodes.filter(n => !n.removed_at);
     const lastUpdate = subs.reduce((max, s) => Math.max(max, s.updatedAt), 0);
     const disabled = await config.getDisabledNodes();
-    const enabledNodes = nodes.filter(n => !disabled.includes(nodeFingerprint(n)));
+    const enabledNodes = activeNodes.filter(n => !disabled.includes(nodeFingerprint(n)));
     // 与 /api/nodes 同口径：统一按 server:port:protocol 去重
-    const unique = deduplicateNodes(allNodes);
-    // 测活健康（与节点列表页同一数据源 health:latest）
+    const unique = deduplicateNodes(activeAll);
+    // 测活健康（与节点列表页同一数据源 health:latest）—— v2.54.0：一次扫描复用
     const { getAllNodeHealth } = await import('@/services/node-probe.service');
-    const healthByFp = new Map((await getAllNodeHealth(storage)).map(h => [h.fingerprint, h]));
-    const dropped = new Set(await config.getDroppedNodes());
+    const healthList = await getAllNodeHealth(storage);
+    const healthByFp = new Map(healthList.map(h => [h.fingerprint, h]));
+    const dropThreshold = await readDropLatencyMs(repos);
+    const dropped = new Set(droppedFingerprintsFromHealth(healthList, dropThreshold));
     let alive = 0, dead = 0, lastProbe = 0;
     unique.forEach(n => {
       const h = healthByFp.get(nodeFingerprint(n));
@@ -330,14 +335,14 @@ export function createApp(deps: AppDeps): Hono {
     });
     // 按协议统计：口径与「节点总数」一致（全部订阅）
     const protoCount: Record<string, number> = {};
-    allNodes.forEach(n => { const p = n.protocol || 'unknown'; protoCount[p] = (protoCount[p] || 0) + 1; });
+    activeAll.forEach(n => { const p = n.protocol || 'unknown'; protoCount[p] = (protoCount[p] || 0) + 1; });
     return {
       subscriptions: subs.length,
       failedSubscriptions: subs.filter((s) => s.enabled && s.status === 'error').length,
       enabledSubscriptions: subs.filter(s => s.enabled).length,
       disabledSubscriptions: subs.filter(s => !s.enabled).length,
-      nodes: allNodes.length,
-      duplicates: allNodes.length - unique.length,
+      nodes: activeAll.length,
+      duplicates: activeAll.length - unique.length,
       uniqueNodes: unique.length,
       enabledNodes: enabledNodes.length,
       disabledNodes: disabled.length,
@@ -415,7 +420,7 @@ export function createApp(deps: AppDeps): Hono {
       (async () => {
         try {
           const { probeAllNodes } = await import('@/services/node-probe.service');
-          const nodes = deduplicateNodes(await repos.nodes.getAll());
+          const nodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
           await probeAllNodes(nodes, storage);
         } catch (e) {
           console.warn(`[SubscriptionCreate:${sub.id}] 节点测活失败(后台,不阻塞): ${(e as Error).message}`);
@@ -507,7 +512,7 @@ export function createApp(deps: AppDeps): Hono {
         (async () => {
           try {
             const { probeAllNodes } = await import('@/services/node-probe.service');
-            const nodes = deduplicateNodes(await repos.nodes.getAll());
+            const nodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
             await probeAllNodes(nodes, storage);
           } catch (e) {
             console.warn(`[SubscriptionUpdate:${id}] 节点测活失败(后台,不阻塞): ${(e as Error).message}`);
@@ -521,7 +526,7 @@ export function createApp(deps: AppDeps): Hono {
       c.executionCtx?.waitUntil(
         (async () => {
           try {
-            const nodes = deduplicateNodes(await repos.nodes.getAll());
+            const nodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
             const servers = geoLookupServers(nodes);
             if (servers.length > 0) {
               const geoService = await import('@/services/ip-geo.service');
@@ -550,14 +555,18 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/nodes', async (c) => {
     const subscriptionId = c.req.query('subscriptionId');
     const disabled = new Set(await config.getDisabledNodes());
-    // 熔断抛弃（连续失败 3 次）—— 前端要能看到"哪些被抛弃了"
-    const dropped = new Set(await config.getDroppedNodes());
+    // 熔断抛弃（连续失败 3 次 / 超过延迟阈值）—— 前端要能看到"哪些被抛弃了"
+    // v2.54.0：一次健康快照同时供 dropped 判定与状态映射使用（原来扫两遍），
+    // 阈值改读 core_drop_latency_ms，与 getDroppedNodes() 完全同口径（旧代码读的是 legacy key 并强制 ≤2000）。
+    const { getAllNodeHealth, nodeLatencyMs } = await import('@/services/node-probe.service');
+    const healthList = await getAllNodeHealth(storage);
+    const dropLatencyMs = await readDropLatencyMs(repos);
+    const dropped = new Set(droppedFingerprintsFromHealth(healthList, dropLatencyMs));
     // v2.36.9：锁定节点（无视测活/延迟，强制进配置）
     const locked = new Set(await config.getLockedNodes());
     // 输出国家组：非空时，未勾选国家（含未识别国家）的节点不进入输出配置
     const outputCountries = new Set(await config.getOutputCountries());
-    const { getAllNodeHealth, nodeLatencyMs } = await import('@/services/node-probe.service');
-    const healthByFp = new Map((await getAllNodeHealth(storage)).map(h => [h.fingerprint, h]));
+    const healthByFp = new Map(healthList.map(h => [h.fingerprint, h]));
     const mapper = (n: import('@/models/node').Node) => {
       const fp = nodeFingerprint(n);
       const h = healthByFp.get(fp);
@@ -597,7 +606,7 @@ export function createApp(deps: AppDeps): Hono {
       };
     };
     if (subscriptionId) {
-      const nodes = await repos.nodes.getBySubscription(subscriptionId);
+      const nodes = (await repos.nodes.getBySubscription(subscriptionId)).filter((n) => !n.removed_at);
       return c.json({
         success: true,
         data: (await config.autoNamed(nodes)).map(mapper),
@@ -605,14 +614,12 @@ export function createApp(deps: AppDeps): Hono {
       });
     }
     // v2.36.6：与仪表盘同口径 —— 含停用订阅的全部节点（此前仅启用订阅，两页数字对不上）
-    const all = await repos.nodes.getAll(true);
+    // v2.54.0：removed_at 墓碑节点不进入节点列表
+    const all = (await repos.nodes.getAll(true)).filter((n) => !n.removed_at);
     const original = all.length;
     const unique = deduplicateNodes(all);
     // v2.50.8：masque 的 server 是 anycast 入口，不参与 IP 归属地统计
     const geoUnlocated = await config.countUnlocatedGeo(geoLookupServers(unique));
-    // 前端用同一阈值做延迟红字高亮（与 getDroppedNodes 同口径）
-    const dropLatRaw = Number((await repos.settings.get('node_drop_latency_ms')) ?? '');
-    const dropLatencyMs = Number.isFinite(dropLatRaw) && dropLatRaw >= 100 && dropLatRaw <= 2000 ? dropLatRaw : 2000;
     return c.json({
       success: true,
       data: (await config.autoNamed(unique)).map(mapper),
@@ -624,7 +631,7 @@ export function createApp(deps: AppDeps): Hono {
   // 输出国家组：自由多选，长期保存；未勾选国家默认不进入输出配置。
   // GET 返回全部已知国家（附当前节点数）+ 已选集合，供弹窗渲染。
   app.get('/api/nodes/countries', async (c) => {
-    const all = deduplicateNodes(await repos.nodes.getAll(true));
+    const all = deduplicateNodes((await repos.nodes.getAll(true)).filter((n) => !n.removed_at));
     const named = await config.autoNamed(all);
     const counts = new Map<string, number>();
     for (const n of named) {
@@ -671,7 +678,7 @@ export function createApp(deps: AppDeps): Hono {
   // body: { scope?: 'unlocated' }，默认仅重检未识别项（省 ip-api 免费额度）
   app.post('/api/nodes/geo-redetect', async (c) => {
     const body = await readBody<{ scope?: string }>(c);
-    const all = await repos.nodes.getAll();
+    const all = (await repos.nodes.getAll()).filter((n) => !n.removed_at);
     const unique = deduplicateNodes(all);
     // v2.50.8：masque 不参与国家码重检
     const servers = geoLookupServers(unique);
@@ -779,7 +786,7 @@ export function createApp(deps: AppDeps): Hono {
     const body = await readBody<{ enabled?: string[] }>(c);
     const enabled = Array.isArray(body.enabled) ? body.enabled : [];
     // 传入的是启用列表，反向存储为禁用列表
-    const all = await repos.nodes.getAll();
+    const all = (await repos.nodes.getAll()).filter((n) => !n.removed_at);
     const allFingerprints = all.map((n) => nodeFingerprint(n));
     const enabledSet = new Set(enabled);
     const disabled = allFingerprints.filter((fp) => !enabledSet.has(fp));
@@ -2095,8 +2102,12 @@ export function createApp(deps: AppDeps): Hono {
     if (!body.fingerprint) {
       return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: 'fingerprint is required' } }, 400);
     }
-    const { probeAllNodes } = await import('@/services/node-probe.service');
-    const nodes = deduplicateNodes(await repos.nodes.getAll());
+    const { probeAllNodes, isProbeBusy } = await import('@/services/node-probe.service');
+    // v2.54.0：有测速在跑时立即返回 409，不再排在整轮全量测速后面等到 40s 超时
+    if (isProbeBusy()) {
+      return c.json({ success: false, error: { code: 'PROBE_BUSY', message: '测速进行中，请稍候再试' } }, 409);
+    }
+    const nodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
     const node = nodes.find((n) => nodeFingerprint(n) === body.fingerprint);
     if (!node) {
       return c.json({ success: false, error: { code: 'NOT_FOUND', message: '节点不存在' } }, 404);
@@ -2118,16 +2129,24 @@ export function createApp(deps: AppDeps): Hono {
     }
   });
 
-  // v2.32: 前端「立即测活」按钮触发全量节点测活（同步等待，前端展示进度）
+  // v2.54.0：手动全量测速改为后台任务。
+  // 旧实现把 463 节点约 4.4 分钟的测速同步 await 在 HTTP 请求里，前端 180s 超时判失败，
+  // 且重复点击会在服务端再排一轮完整测速。现在立即返回 job，前端轮询 /api/nodes/probe/status。
   app.post('/api/nodes/probe', requireAuth(auth), async (c) => {
     try {
-      const { probeAllNodes } = await import('@/services/node-probe.service');
-      const nodes = deduplicateNodes(await repos.nodes.getAll());
-      const { stats } = await probeAllNodes(nodes, storage, undefined, { full: true });
-      return c.json({ success: true, nodeCount: nodes.length, stats });
+      const { startProbeJob } = await import('@/services/node-probe.service');
+      const nodes = deduplicateNodes((await repos.nodes.getAll()).filter((n) => !n.removed_at));
+      const { started, job } = startProbeJob(nodes, storage);
+      return c.json({ success: true, data: { started, job } });
     } catch (e) {
       return c.json({ success: false, error: { code: 'PROBE_FAILED', message: (e as Error).message } }, 500);
     }
+  });
+
+  // 测速任务状态/结果（前端 1s 轮询）
+  app.get('/api/nodes/probe/status', requireAuth(auth), async (c) => {
+    const { getProbeJob } = await import('@/services/node-probe.service');
+    return c.json({ success: true, data: { job: getProbeJob() } });
   });
 
   // ============ 根路径（前端由 static 服务，后续实现） ============

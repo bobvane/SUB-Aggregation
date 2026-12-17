@@ -59,6 +59,26 @@ describe('SqliteAdapter', () => {
     expect((await kv.list('nodes:')).map((e) => e.key)).toEqual(['nodes:a', 'nodes:b']);
   });
 
+  it('listValues 一次范围查询返回 key+value，不含过期键（v2.54.0）', async () => {
+    vi.useFakeTimers();
+    try {
+      const kv = make();
+      await kv.put('health:latest:a', '{"n":1}');
+      await kv.put('health:latest:b', '{"n":2}');
+      await kv.put('health:latest:c', '{"n":3}');
+      await kv.put('other', 'o');
+      await kv.put('health:latest:expired', 'old', { expirationTtl: 60 });
+      vi.setSystemTime(Date.now() + 61_000);
+      expect(await kv.listValues('health:latest:')).toEqual([
+        { key: 'health:latest:a', value: '{"n":1}' },
+        { key: 'health:latest:b', value: '{"n":2}' },
+        { key: 'health:latest:c', value: '{"n":3}' },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('getMany 超过 100 键自动分批', async () => {
     const kv = make();
     const keys = Array.from({ length: 150 }, (_, i) => `k:${i}`);

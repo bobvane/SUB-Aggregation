@@ -149,3 +149,30 @@ describe('batchQuery：限流未处理必须可观测', () => {
     expect(map.get('1.1.1.1')).toBeTruthy();
   });
 });
+
+describe('resolveDomainToIP：失败负缓存（v2.54.0）', () => {
+  it('两个 DoH 端点都失败 → 写 __FAIL__ 负缓存（TTL 1h），1 小时内不再发 DoH', async () => {
+    const { cache, dump, ttls } = makeCache();
+    const { fetchFn, calls } = makeFetch({ google: 'fail', cloudflare: 'fail' });
+    const stats = emptyGeoRequestStats();
+    expect(await resolveDomainToIP('dead.example.com', fetchFn, { cache, stats })).toBeNull();
+    expect(dump()['dns_ip:dead.example.com']).toContain('__FAIL__');
+    expect(ttls.get('dns_ip:dead.example.com')).toBe(60 * 60);
+    const dohCalls = calls.length;
+    expect(dohCalls).toBe(2); // Google + Cloudflare 各一次
+
+    // 负缓存命中：不再发 DoH
+    const stats2 = emptyGeoRequestStats();
+    expect(await resolveDomainToIP('dead.example.com', fetchFn, { cache, stats: stats2 })).toBeNull();
+    expect(calls.length).toBe(dohCalls);
+    expect(stats2.dnsCached).toBe(1);
+  });
+
+  it('负缓存过期（>1h）后重新解析', async () => {
+    const old = Date.now() - 2 * 60 * 60 * 1000;
+    const { cache } = makeCache({ 'dns_ip:revive.example.com': `${old}|__FAIL__` });
+    const { fetchFn, calls } = makeFetch({ google: 'ok' });
+    expect(await resolveDomainToIP('revive.example.com', fetchFn, { cache })).toBe('1.2.3.4');
+    expect(calls.length).toBe(1);
+  });
+});
