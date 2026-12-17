@@ -34,6 +34,9 @@ describe('sing-box 1.14 output fixes', () => {
     const cfg = JSON.parse(generateSingboxConfig([node]));
     expect(cfg.route.default_domain_resolver).toBe('dns-direct');
     expect(cfg.dns.servers.map((s: { tag: string }) => s.tag)).toContain('dns-direct');
+    // sing-box 1.14 runtime rejects detour to an empty direct outbound
+    const dnsDirect = cfg.dns.servers.find((s: { tag: string }) => s.tag === 'dns-direct');
+    expect(dnsDirect.detour).toBeUndefined();
   });
 
   it('maps link-style ech=SNI+DoH to tls.ech.query_server_name with chrome uTLS fallback', () => {

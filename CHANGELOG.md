@@ -1,5 +1,13 @@
 # 更新日志
 
+## v2.54.8 — 2026-12-18
+
+Sing-box 输出运行时修复（用官方 sing-box 1.14.9 二进制实测发现）：
+
+- 去掉 `dns-direct` 的 `detour: 'direct'`：sing-box 1.14.9 运行时启动会 `FATAL: detour to an empty direct outbound makes no sense`（`sing-box check` 能通过但 `sing-box run` 失败），省略 detour 默认直连即可。
+- 验证：修复后完整生成配置 `sing-box check` exit 0，且替换 TUN 为 mixed 后 `sing-box run` 正常启动无 ERROR；用生成的 ECH 节点实测 sing-box 1.14.9 经 `tls.ech.query_server_name=cloudflare-ech.com` 成功连通（gstatic 204）。
+- 测试：121 个测试文件 / 1179 项全部通过。
+
 ## v2.54.7 — 2026-12-18
 
 非 mihomo 输出格式修复（Sing-box / Base64）：

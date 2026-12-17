@@ -413,7 +413,9 @@ export function generateSingboxConfig(nodes: Node[], template: SingboxTemplate =
     dns: {
       servers: [
         { type: 'https', tag: 'dns-proxy', server: '1.1.1.1', detour: 'proxy' },
-        { type: 'https', tag: 'dns-direct', server: '223.5.5.5', detour: 'direct' },
+        // 不写 detour: 'direct' —— sing-box 1.14 运行时会拒绝指向空 direct 出站的 detour
+        // （FATAL: detour to an empty direct outbound makes no sense），省略即默认直连
+        { type: 'https', tag: 'dns-direct', server: '223.5.5.5' },
         { type: 'local', tag: 'dns-local' },
       ],
       final: 'dns-proxy',

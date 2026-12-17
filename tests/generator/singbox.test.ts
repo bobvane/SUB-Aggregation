@@ -261,7 +261,7 @@ describe('generateSingboxConfig', () => {
     const parsed = JSON.parse(json);
     expect(parsed.dns.servers).toEqual([
       { type: 'https', tag: 'dns-proxy', server: '1.1.1.1', detour: 'proxy' },
-      { type: 'https', tag: 'dns-direct', server: '223.5.5.5', detour: 'direct' },
+      { type: 'https', tag: 'dns-direct', server: '223.5.5.5' },
       { type: 'local', tag: 'dns-local' },
     ]);
   });
