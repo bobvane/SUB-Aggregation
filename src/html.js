@@ -50,6 +50,8 @@ const HTML = `<!DOCTYPE html>
   --brand: linear-gradient(135deg, #6366f1 0%, #7c5cfa 55%, #22b8e0 100%);
   --glass-bg: rgba(255,255,255,0.72);
   --glass-side: rgba(255,255,255,0.58);
+  /* v2.54.2：卡片底色（不依赖 backdrop-filter，滚动时不重复模糊背后的内容） */
+  --card-surface: rgba(255, 255, 255, 0.82);
   /* —— 兼容别名 —— */
   --bg3: rgba(15,23,42,0.05);
   --border: var(--line);
@@ -78,6 +80,7 @@ const HTML = `<!DOCTYPE html>
   --gridline: rgba(255,255,255,0.035);
   --glass-bg: rgba(13,17,36,0.55);
   --glass-side: rgba(8,11,24,0.55);
+  --card-surface: rgba(17, 22, 44, 0.88);
   /* —— 兼容别名 —— */
   --bg3: rgba(255,255,255,0.08);
   --accent-soft: rgba(129,140,248,0.14); --accent-soft-d: rgba(129,140,248,0.20);
@@ -217,8 +220,7 @@ tbody tr:hover { background: var(--accent-soft); }
 /* ===== Modal ===== */
 .modal-overlay {
   display: none; position: fixed; inset: 0;
-  background: rgba(0,0,0,0.35);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  background: rgba(6,8,20,0.55);
   z-index: 9999; align-items: center; justify-content: center;
 }
 .modal-overlay.show { display: flex; animation: fadeUp .25s cubic-bezier(0.16, 1, 0.3, 1); }
@@ -405,25 +407,23 @@ code, pre, .mono { font-family: var(--font-mono); }
   -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 20%, transparent 75%);
   mask-image: radial-gradient(ellipse at 50% 0%, #000 20%, transparent 75%);
 }
-.aurora b { position: absolute; display: block; border-radius: 50%; filter: blur(80px); }
-.aurora .b1 { width: 46vw; height: 46vw; left: -10vw; top: -14vw; background: var(--blob1); animation: drift1 26s ease-in-out infinite; }
-.aurora .b2 { width: 38vw; height: 38vw; right: -8vw; top: 6vw; background: var(--blob2); animation: drift2 32s ease-in-out infinite; }
-.aurora .b3 { width: 34vw; height: 34vw; right: 14vw; bottom: -16vw; background: var(--blob3); animation: drift3 38s ease-in-out infinite; }
-@keyframes drift1 { 0%,100% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(6vw,4vw,0) scale(1.12); } }
-@keyframes drift2 { 0%,100% { transform: translate3d(0,0,0) scale(1.05); } 50% { transform: translate3d(-5vw,6vw,0) scale(.92); } }
-@keyframes drift3 { 0%,100% { transform: translate3d(0,0,0) scale(1); } 50% { transform: translate3d(-7vw,-4vw,0) scale(1.1); } }
+/* v2.54.2 滚动性能：原实现是 3 个 46vw 的 filter: blur(80px) 图层 + 无限位移动画，
+   滚动时每帧都要重绘模糊图层、且每个玻璃卡片还要对它再做 backdrop-filter 采样。
+   改为静态径向渐变（无 filter、无动画）：只栅格化一次，滚动时零重绘。 */
+.aurora b { position: absolute; display: block; border-radius: 50%; filter: none; animation: none; }
+.aurora .b1 { width: 46vw; height: 46vw; left: -10vw; top: -14vw; background: radial-gradient(circle, var(--blob1) 0%, transparent 68%); }
+.aurora .b2 { width: 38vw; height: 38vw; right: -8vw; top: 6vw; background: radial-gradient(circle, var(--blob2) 0%, transparent 68%); }
+.aurora .b3 { width: 34vw; height: 34vw; right: 14vw; bottom: -16vw; background: radial-gradient(circle, var(--blob3) 0%, transparent 68%); }
 #app, .login-page { position: relative; z-index: 1; }
 
 .app-shell { max-width: 1584px; }  /* 264 侧栏 + 1320 内容，与皮肤稿一致 */
 .main-col { background: transparent; }
 
-/* —— 侧栏：264px 玻璃 —— */
+/* —— 侧栏：264px（v2.54.2 不透明底色，去掉 backdrop-filter） —— */
 .sidebar {
   width: 264px; padding: 20px 14px; gap: 3px;
-  background: var(--glass-side);
+  background: var(--bg2);
   border-right: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
 }
 .sidebar .logo {
   display: flex; align-items: center; gap: 10px;
@@ -453,14 +453,12 @@ code, pre, .mono { font-family: var(--font-mono); }
 .sidebar-version { width: 100%; align-items: flex-start !important; padding: 14px 10px 0; margin-top: 6px !important; }
 .sidebar-version-link { color: var(--muted); }
 
-/* —— 顶栏：sticky 玻璃 —— */
+/* —— 顶栏：sticky（v2.54.2 不透明底色，对象滚动经过时不再逐帧模糊） —— */
 .atlas-topbar {
   position: sticky; top: 0; z-index: 30;
   height: 64px; padding: 0 28px;
   display: flex; align-items: center; justify-content: space-between; gap: 20px;
-  background: var(--glass-bg); border-bottom: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
+  background: var(--bg); border-bottom: 1px solid var(--line);
 }
 .atlas-crumb { color: var(--muted); font-size: 12px; letter-spacing: .01em; }
 .atlas-crumb span { color: var(--fg); font-weight: 500; }
@@ -490,13 +488,11 @@ code, pre, .mono { font-family: var(--font-mono); }
 .atlas-subtitle { color: var(--muted); font-size: 13px; margin-top: 7px; }
 .page > div[style*="justify-content:space-between"]:first-child { align-items: flex-end !important; margin-bottom: 24px !important; }
 
-/* —— 卡片：玻璃拟态 —— */
+/* —— 卡片：玻璃拟态（v2.54.2 去掉 backdrop-filter：滚动时逐帧重新采样模糊是页面发涩的主因） —— */
 .card {
   position: relative; padding: 18px 20px; margin-bottom: 14px;
   border: 1px solid var(--line); border-radius: var(--radius);
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
+  background: var(--card-surface);
   box-shadow: var(--shadow);
   transition: border-color .25s ease, transform .25s ease, background .25s ease;
 }
@@ -590,9 +586,7 @@ tbody tr:hover { background: var(--surface2); }
 /* —— 订阅行 —— */
 .sub-item {
   padding: 14px 16px; border-radius: var(--radius); margin-bottom: 8px;
-  background: var(--surface); border: 1px solid var(--line); box-shadow: none;
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
+  background: var(--card-surface); border: 1px solid var(--line); box-shadow: none;
   transition: border-color .22s ease, transform .22s ease, background .22s ease;
 }
 .sub-item:hover { transform: translateY(-2px); border-color: rgba(99,102,241,.38); box-shadow: var(--shadow); }
@@ -605,7 +599,7 @@ tbody tr:hover { background: var(--surface2); }
 .attention-summary, .list-count { color: var(--muted); font-size: 12px; }
 
 /* —— 弹层 —— */
-.modal-overlay { background: rgba(6,8,20,.42); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.modal-overlay { background: rgba(6,8,20,.55); }
 .modal-overlay.show { animation: fade-in .2s ease both; }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 .modal-content {
@@ -1081,8 +1075,7 @@ tbody tr:hover { background: var(--surface2); }
 .sub-card {
   position: relative; overflow: hidden; margin: 0;
   padding: 16px 18px; border-radius: var(--radius);
-  border: 1px solid var(--line); background: var(--surface);
-  -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid var(--line); background: var(--card-surface);
   box-shadow: var(--shadow);
   transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
   animation: fade-up .45s cubic-bezier(.2,.7,.2,1) both;
@@ -1149,15 +1142,13 @@ tbody tr:hover { background: var(--surface2); }
 /* ===== 外壳层：侧栏 / 顶栏 / 页脚 / 命令面板（对齐 App.tsx） ===== */
 .app-shell { max-width: 1584px; }
 
-/* —— 侧栏容器：264px 玻璃，仅右边框 —— */
+/* —— 侧栏容器：264px，仅右边框（v2.54.2 不透明底色，去掉 backdrop-filter） —— */
 .sidebar {
   width: 264px; flex-shrink: 0;
   padding: 0; gap: 0;
   display: flex; flex-direction: column;
-  background: var(--surface);
+  background: var(--bg2);
   border-right: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
-  backdrop-filter: blur(20px) saturate(140%);
   box-shadow: none;
   position: sticky; top: 0; height: 100vh; overflow: hidden;
 }
@@ -1261,14 +1252,12 @@ tbody tr:hover { background: var(--surface2); }
 .sb-btn.is-danger:hover { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .sb-ico { display: grid; place-items: center; }
 
-/* —— 顶栏：三区（面包屑 / 搜索 / 右侧群） —— */
+/* —— 顶栏：三区（面包屑 / 搜索 / 右侧群）；v2.54.2 不透明底色，去掉 backdrop-filter —— */
 .atlas-topbar {
   position: sticky; top: 0; z-index: 30;
   height: 64px; padding: 0; display: block;
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
-  -webkit-backdrop-filter: blur(24px) saturate(140%);
-  backdrop-filter: blur(24px) saturate(140%);
 }
 .topbar-inner {
   height: 64px; max-width: 1320px; margin: 0 auto; padding: 0 32px;
@@ -1684,8 +1673,7 @@ tbody tr:hover { background: var(--surface2); }
 .rl-count-pill {
   display: flex; align-items: center; gap: 8px; padding: 8px 16px;
   border-radius: 12px; border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface2) 60%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(140%); backdrop-filter: blur(20px) saturate(140%);
+  background: var(--surface2);
   font-size: 14px; color: var(--fg);
 }
 .rl-count-pill svg { color: var(--accent); }
