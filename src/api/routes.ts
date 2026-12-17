@@ -17,6 +17,7 @@ import { ConfigService } from '@/services/config.service';
 import { requireAuth, errorHandler, readBody, AppError, ERRORS, getToken } from './middleware';
 import { rateLimit, createKvRateLimit } from './rate-limit';
 import { nodeToLink, readDropLatencyMs, droppedFingerprintsFromHealth } from '@/services/config.service';
+import { summarizeSubscriptionHealth } from '@/services/subscription-health';
 import { nodeFingerprint } from '@/models/node';
 import { deduplicateNodes } from '@/parser';
 import { COUNTRIES, countryFlag } from '@/data/country-codes';
@@ -324,6 +325,15 @@ export function createApp(deps: AppDeps): Hono {
     const { getAllNodeHealth } = await import('@/services/node-probe.service');
     const healthList = await getAllNodeHealth(storage);
     const healthByFp = new Map(healthList.map(h => [h.fingerprint, h]));
+    // v2.54.1：按订阅汇总节点可用情况（仪表盘「需要关注」用）
+    const subNodeMap = await repos.nodes.getBySubscriptions(subs.map((s) => s.id));
+    const subscriptionHealth = subs.map((s) => ({
+      id: s.id,
+      name: s.name,
+      enabled: s.enabled,
+      status: s.status,
+      ...summarizeSubscriptionHealth(subNodeMap.get(s.id) ?? [], healthByFp),
+    }));
     const dropThreshold = await readDropLatencyMs(repos);
     const dropped = new Set(droppedFingerprintsFromHealth(healthList, dropThreshold));
     let alive = 0, dead = 0, lastProbe = 0;
@@ -352,6 +362,7 @@ export function createApp(deps: AppDeps): Hono {
       protoCount,
       lastUpdate: lastUpdate || null,
       status: 'ok',
+      subscriptionHealth,
     };
   };
 

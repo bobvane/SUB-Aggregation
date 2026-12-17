@@ -19,6 +19,8 @@
 
 仪表盘数据包含 `failedSubscriptions`，表示启用且最近一次更新失败的订阅数，供首页关注概览定位问题。
 
+`GET /api/dashboard` 还包含 `subscriptionHealth` 数组（v2.54.1）：每个订阅一条 `{ id, name, enabled, status, total, alive, dead, unprobed }`，用于首页「需要关注 → 订阅节点可用情况」。口径与节点列表一致：按 `server:port:protocol[:xhttp]` 指纹去重、排除 `removed_at` 墓碑；`alive` = 最新健康快照 `status === 'alive'`，`dead` = 有快照但不为 alive，`unprobed` = 尚无快照。`total = alive + dead + unprobed`。
+
 ## 节点测速接口（v2.54.0 起为后台任务）
 
 - `POST /api/nodes/probe`：启动全量测速任务，立即返回 `{ started, job }`；`job` 结构为 `{ id, kind, status, startedAt, runStartedAt, finishedAt, total, completed, stats, error }`，`status` 取 `queued` / `running` / `done` / `error`。已有任务在排队或执行时不启动新任务（`started: false`，返回当前任务），不会排队第二轮。

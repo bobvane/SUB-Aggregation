@@ -902,6 +902,63 @@ tbody tr:hover { background: var(--surface2); }
 .tone-muted { color: var(--fg); }
 .tone-muted:hover { border-color: rgba(99,102,241,.5); }
 
+/* 需要关注 v2.54.1：订阅更新失败条 + 各订阅节点可用情况 */
+.attn-fail {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(251,113,133,.28);
+  background: rgba(251,113,133,.09); color: var(--bad);
+  font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .2s ease, background .2s ease;
+}
+.attn-fail:hover { border-color: rgba(251,113,133,.6); }
+.attn-fail.is-ok { border-color: var(--line); background: var(--surface2); color: var(--ok); }
+.attn-fail.is-ok:hover { border-color: rgba(99,102,241,.5); }
+.attn-fail-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; background: color-mix(in srgb, currentColor 14%, transparent); }
+.attn-fail-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.attn-fail-label { font-size: 13px; font-weight: 600; color: var(--fg); }
+.attn-fail-hint { font-size: 11px; color: var(--muted); }
+.attn-fail-num { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.attn-fail .attn-arrow { opacity: .4; transition: all .2s ease; }
+.attn-fail:hover .attn-arrow { opacity: 1; transform: translate(2px,-2px); }
+
+.subhealth { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.subhealth-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.subhealth-title { font-size: 12px; font-weight: 600; color: var(--fg); }
+.subhealth-sub { margin-left: 8px; font-size: 11px; color: var(--muted); }
+.subhealth-legend { display: flex; align-items: center; gap: 12px; font-size: 10px; color: var(--muted); }
+.subhealth-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.subhealth-legend i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.subhealth-list { display: grid; gap: 4px; max-height: 264px; overflow-y: auto; margin: 0 -6px; padding: 0 6px; scrollbar-width: thin; }
+.subhealth-row {
+  display: grid; grid-template-columns: minmax(110px, 1.1fr) minmax(64px, 1fr) auto;
+  align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 7px 8px; border-radius: 10px; border: 1px solid transparent;
+  background: transparent; color: var(--fg); font: inherit; cursor: pointer;
+  transition: background .18s ease, border-color .18s ease;
+}
+.subhealth-row:hover { background: var(--surface2); border-color: var(--line); }
+.subhealth-row.is-alldead { background: rgba(251,113,133,.08); border-color: rgba(251,113,133,.2); }
+.subhealth-row.is-alldead:hover { border-color: rgba(251,113,133,.5); }
+.subhealth-row.is-off { opacity: .55; }
+.subhealth-name { min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.subhealth-tag { flex: none; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 999px; line-height: 1.6; border: 1px solid transparent; }
+.subhealth-tag.tag-alldead { color: var(--bad); background: rgba(251,113,133,.14); border-color: rgba(251,113,133,.3); }
+.subhealth-tag.tag-unprobed { color: var(--accent); background: var(--accent-soft); border-color: rgba(99,102,241,.26); }
+.subhealth-tag.tag-off { color: var(--muted); background: var(--surface2); border-color: var(--line); }
+.subhealth-bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface2); min-width: 60px; }
+.subhealth-bar i { display: block; height: 100%; }
+.subhealth-bar i + i { box-shadow: inset 1px 0 0 rgba(0,0,0,.25); }
+.subhealth-count { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+.subhealth-count b { color: var(--fg); font-weight: 650; }
+.subhealth-count b.is-bad { color: var(--bad); }
+.subhealth-count em { font-style: normal; color: var(--muted); margin-left: 6px; }
+.subhealth-empty { padding: 10px 4px; font-size: 12px; color: var(--muted); }
+@media (max-width: 560px) {
+  .subhealth-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .subhealth-bar { display: none; }
+  .subhealth-sub { display: block; margin: 2px 0 0; }
+}
+
 /* 统计卡 */
 .dash-stats { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: 18px; }
 @media (min-width: 1024px) { .dash-stats { grid-template-columns: repeat(4, minmax(0,1fr)); } }
@@ -2258,34 +2315,30 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           </div>
           <span class="badge badge-ok" id="attentionBadge"><i class="badge-dot"></i>一切正常</span>
         </div>
-        <div class="attn-grid">
-          <button class="attn-card tone-bad" onclick="openSubscriptionFilter('error')">
-            <span class="attn-top">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.9a10 10 0 0 1 3.5-2.4"/><path d="M19 12.9a10 10 0 0 0-2.4-1.8"/><circle cx="12" cy="20" r=".6" fill="currentColor"/></svg>
-              <svg class="attn-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
-            </span>
-            <span class="attn-num" id="attentionFailedSubs">-</span>
-            <span class="attn-label">订阅更新失败</span>
-            <span class="attn-hint">查看失败原因或立即重试</span>
-          </button>
-          <button class="attn-card tone-warn" onclick="openNodeFilter('dead')">
-            <span class="attn-top">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3"/><path d="M15 7V3"/><path d="M6 7h12v6a6 6 0 0 1-12 0z"/><path d="M12 19v2"/></svg>
-              <svg class="attn-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
-            </span>
-            <span class="attn-num" id="attentionDeadNodes">-</span>
-            <span class="attn-label">节点不通</span>
-            <span class="attn-hint">查看探测失败节点</span>
-          </button>
-          <button class="attn-card tone-muted" onclick="openNodeFilter('dropped')">
-            <span class="attn-top">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>
-              <svg class="attn-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
-            </span>
-            <span class="attn-num" id="attentionDroppedNodes">-</span>
-            <span class="attn-label">已从配置抛弃</span>
-            <span class="attn-hint">查看当前不输出的节点</span>
-          </button>
+        <button type="button" class="attn-fail" id="attentionFailedCard" onclick="openSubscriptionFilter('error')">
+          <span class="attn-fail-ico">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.9a10 10 0 0 1 3.5-2.4"/><path d="M19 12.9a10 10 0 0 0-2.4-1.8"/><circle cx="12" cy="20" r=".6" fill="currentColor"/></svg>
+          </span>
+          <span class="attn-fail-main">
+            <span class="attn-fail-label">订阅更新失败</span>
+            <span class="attn-fail-hint" id="attentionFailedHint">全部订阅更新正常</span>
+          </span>
+          <span class="attn-fail-num" id="attentionFailedSubs">-</span>
+          <svg class="attn-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+        </button>
+        <div class="subhealth">
+          <div class="subhealth-head">
+            <div>
+              <span class="subhealth-title">订阅节点可用情况</span>
+              <span class="subhealth-sub">按不通比例从高到低 · 点击进入订阅管理</span>
+            </div>
+            <div class="subhealth-legend">
+              <span><i style="background:var(--ok)"></i>存活</span>
+              <span><i style="background:var(--bad)"></i>不通</span>
+              <span><i style="background:var(--accent)"></i>未探测</span>
+            </div>
+          </div>
+          <div class="subhealth-list" id="subHealthList"><div class="subhealth-empty">加载中…</div></div>
         </div>
       </div>
     </div>
@@ -4669,6 +4722,47 @@ function ringSVG(segments, pct) {
     </div></div>`;
 }
 
+/** 各订阅节点可用情况（v2.54.1）：按不通比例从高到低，启用在前；全部不通高亮 */
+function renderSubscriptionHealth(list) {
+  const box = document.getElementById('subHealthList');
+  if (!box) return;
+  const arr = (Array.isArray(list) ? list : []).slice().sort((a, b) => {
+    if (!!a.enabled !== !!b.enabled) return a.enabled ? -1 : 1;
+    const ra = a.total ? a.dead / a.total : 0;
+    const rb = b.total ? b.dead / b.total : 0;
+    if (rb !== ra) return rb - ra;
+    if ((b.dead || 0) !== (a.dead || 0)) return (b.dead || 0) - (a.dead || 0);
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+  if (arr.length === 0) {
+    box.innerHTML = '<div class="subhealth-empty">暂无订阅</div>';
+    return;
+  }
+  box.innerHTML = arr.map((s) => {
+    const total = Number(s.total) || 0, alive = Number(s.alive) || 0;
+    const deadN = Number(s.dead) || 0, unprobed = Number(s.unprobed) || 0;
+    const pctW = (v) => (total ? Math.max((v / total) * 100, 0) : 0).toFixed(2) + '%';
+    const allDead = total > 0 && deadN === total;
+    const notProbed = total > 0 && unprobed === total;
+    const deadPct = total ? Math.round((deadN / total) * 100) : 0;
+    let tag = '';
+    if (!s.enabled) tag = '<span class="subhealth-tag tag-off">已停用</span>';
+    else if (allDead) tag = '<span class="subhealth-tag tag-alldead">全部不通</span>';
+    else if (notProbed) tag = '<span class="subhealth-tag tag-unprobed">未探测</span>';
+    const rawName = String(s.name ?? '');
+    const cls = 'subhealth-row' + (s.enabled && allDead ? ' is-alldead' : '') + (s.enabled ? '' : ' is-off');
+    return `<button type="button" class="${cls}" data-sub-name="${escHtml(rawName)}" onclick="openSubscriptionByName(this.getAttribute('data-sub-name'))" title="存活 ${alive} · 不通 ${deadN} · 未探测 ${unprobed}">`
+      + `<span class="subhealth-name">${escHtml(rawName)}${tag}</span>`
+      + `<span class="subhealth-bar" aria-hidden="true">`
+      + (alive ? `<i style="width:${pctW(alive)};background:var(--ok)"></i>` : '')
+      + (deadN ? `<i style="width:${pctW(deadN)};background:var(--bad)"></i>` : '')
+      + (unprobed ? `<i style="width:${pctW(unprobed)};background:var(--accent)"></i>` : '')
+      + `</span>`
+      + `<span class="subhealth-count"><b class="${deadN ? 'is-bad' : ''}">${deadN}</b> / ${total} 不通`
+      + (total ? `<em>${deadPct}%</em>` : '') + `</span></button>`;
+  }).join('');
+}
+
 function renderDashboard(d, nodes) {
   nodes = Array.isArray(nodes) ? nodes : [];
   const subsCount = d.subscriptions ?? 0;
@@ -4704,15 +4798,22 @@ function renderDashboard(d, nodes) {
     healthBadge.innerHTML = '<i class="badge-dot"></i>' + (down ? '部分异常' : '运行中');
   }
 
-  /* —— 需要关注 —— */
+  /* —— 需要关注（v2.54.1）：订阅更新失败 + 各订阅节点可用情况 —— */
+  const subHealth = Array.isArray(d.subscriptionHealth) ? d.subscriptionHealth : [];
   setTxt('attentionFailedSubs', failedSubs);
-  setTxt('attentionDeadNodes', dead);
-  setTxt('attentionDroppedNodes', dropped);
-  const needsAttention = failedSubs + dead + dropped;
+  const failCard = document.getElementById('attentionFailedCard');
+  if (failCard) failCard.classList.toggle('is-ok', failedSubs === 0);
+  const failHint = document.getElementById('attentionFailedHint');
+  if (failHint) failHint.textContent = failedSubs > 0 ? '查看失败原因或立即重试' : '全部订阅更新正常';
+  renderSubscriptionHealth(subHealth);
+  const allDeadSubs = subHealth.filter((s) => s.enabled && s.total > 0 && s.dead === s.total).length;
+  const attnParts = [];
+  if (failedSubs > 0) attnParts.push('订阅失败 ' + failedSubs);
+  if (allDeadSubs > 0) attnParts.push('全部不通 ' + allDeadSubs);
   const ab = document.getElementById('attentionBadge');
   if (ab) {
-    ab.className = 'badge ' + (needsAttention ? 'badge-warn' : 'badge-ok');
-    ab.innerHTML = '<i class="badge-dot"></i>' + (needsAttention ? needsAttention + ' 项待处理' : '一切正常');
+    ab.className = 'badge ' + (attnParts.length ? 'badge-warn' : 'badge-ok');
+    ab.innerHTML = '<i class="badge-dot"></i>' + (attnParts.length ? attnParts.join(' · ') : '一切正常');
   }
 
   /* —— 四项统计 —— */
@@ -4851,6 +4952,16 @@ async function loadOperationLogs() {
 function openSubscriptionFilter(filter) {
   document.getElementById('subSearch').value = '';
   document.getElementById('subStatusFilter').value = filter;
+  saveListPrefs();
+  switchPage('subscribe');
+}
+
+/** v2.54.1：从仪表盘订阅可用情况点进来——订阅管理按名称搜索该订阅 */
+function openSubscriptionByName(name) {
+  const searchEl = document.getElementById('subSearch');
+  if (searchEl) searchEl.value = name || '';
+  const filterEl = document.getElementById('subStatusFilter');
+  if (filterEl) filterEl.value = 'all';
   saveListPrefs();
   switchPage('subscribe');
 }
