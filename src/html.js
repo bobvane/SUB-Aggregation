@@ -855,6 +855,9 @@ tbody tr:hover { background: var(--surface2); }
 /* ===== 仪表盘（对照皮肤 Dashboard 稿）===== */
 .pagehead-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .pagehead-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+/* v2.54.3：去掉与侧栏/面包屑重复的页头标题后，仅保留一行紧凑的页面操作按钮 */
+.page-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.page-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
 
 .badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid transparent; line-height: 1.6; }
 .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
@@ -1319,7 +1322,7 @@ tbody tr:hover { background: var(--surface2); }
 }
 
 /* —— 内容区与页脚 —— */
-.page { padding: 40px 32px 0; }
+.page { padding: 24px 32px 0; }
 .app-foot {
   max-width: 1320px; margin: 56px auto 0; padding: 0 32px 40px;
   display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -1680,8 +1683,11 @@ tbody tr:hover { background: var(--surface2); }
 .rl-count-pill b { font-size: 18px; color: var(--accent); font-variant-numeric: tabular-nums; }
 
 .rl-presets { margin: 0 0 20px; padding: 20px; }
-.rl-presets-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; font-weight: 600; line-height: 20px; }
+.rl-presets-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; font-weight: 600; line-height: 20px; flex-wrap: wrap; }
 .rl-presets-head span { font-size: 12px; font-weight: 400; color: var(--muted); }
+/* v2.54.3：规则计数胶囊移入快速预设标题行（右侧），紧凑尺寸 */
+.rl-presets-head .rl-count-pill { margin-left: auto; padding: 4px 10px; font-size: 12px; gap: 6px; border-radius: 10px; }
+.rl-presets-head .rl-count-pill svg { width: 13px; height: 13px; }
 .rl-presets-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .rl-preset {
   display: inline-flex; align-items: center; gap: 8px;
@@ -1953,13 +1959,34 @@ tbody tr:hover { background: var(--surface2); }
 .st-tabs button { padding: 6px 12px; font-size: 13px; line-height: 1.5; }
 .st-tabs button svg { opacity: .85; }
 
-.st-body { max-width: 768px; }
+/* v2.54.3：设置页与其他页面同宽（跟随 .page 的 1320px 容器）；宽屏多列排版减少纵向滚动 */
+.st-body { width: 100%; max-width: none; }
 .st-pane { display: none; }
 .st-pane.is-active { display: block; }
 .st-pane > .st-section + .st-section { margin-top: 20px; }
+@media (min-width: 1100px) {
+  /* 常规：常规设置 | 测速核心 两列并排 */
+  #stPane-general.is-active {
+    display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+    gap: 18px; align-items: start;
+  }
+  #stPane-general > .st-section { margin-top: 0 !important; margin-bottom: 0; }
+}
 
 .st-section { padding: 24px; }
 @media (min-width: 640px) { .st-section { padding: 28px; } }
+
+/* v2.54.3：设置页紧凑间距，1440×900 视口内常规/网络代理/账号安全一屏无需滚动 */
+#page-settings { padding-top: 20px; }
+#page-settings .atlas-pagehead { margin-bottom: 12px; }
+#page-settings .st-tabs-wrap { margin-bottom: 12px; }
+#page-settings .st-section { padding: 18px 20px 16px; }
+#page-settings .st-sec-head { margin-bottom: 12px; }
+#page-settings .st-sec-ico { width: 36px; height: 36px; border-radius: 10px; }
+#page-settings .st-account-grid .st-section { padding: 18px 20px 16px; }
+#page-settings .st-account-grid .st-stack { gap: 12px; }
+/* 设置页一屏可见：不再需要滚到底部去看页脚（版本信息在侧栏已有展示） */
+body.is-settings-page .app-foot { display: none; }
 
 .st-sec-head { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
 .st-sec-ico {
@@ -1974,7 +2001,18 @@ tbody tr:hover { background: var(--surface2); }
 /* 账号安全：两个功能并排，减少纵向滚动 */
 .st-account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 @media (max-width: 980px) { .st-account-grid { grid-template-columns: 1fr; } }
-#stPane-general .st-stack, #stPane-proxy .st-stack { gap: 28px; }
+#stPane-general .st-stack, #stPane-proxy .st-stack { gap: 15px; }
+@media (min-width: 1100px) {
+  /* 网络代理：左列 ①代理地址 + ③绕过地址 + 保存；右列 ②使用代理的目标（DOM 顺序仍为 ①②③，窄屏单列不变） */
+  #stPane-proxy .st-stack {
+    display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+    gap: 18px 32px; align-items: start;
+  }
+  #stPane-proxy .st-proxy-addr { grid-column: 1; grid-row: 1; }
+  #stPane-proxy .st-proxy-bypass { grid-column: 1; grid-row: 2; }
+  #stPane-proxy .st-save-row { grid-column: 1; grid-row: 3; }
+  #stPane-proxy .st-proxy-targets { grid-column: 2; grid-row: 1 / span 2; }
+}
 
 .st-field { display: flex; flex-direction: column; gap: 6px; }
 .st-label { display: block; font-size: 13px; font-weight: 500; color: color-mix(in srgb, var(--fg) 90%, transparent); }
@@ -2279,25 +2317,18 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
   <!-- Dashboard -->
   <div class="page active" id="page-dashboard">
-    <div class="atlas-pagehead">
-      <div>
-        <div class="atlas-eyebrow">运营概览 · 今天</div>
-        <h2>仪表盘</h2>
-        <div class="atlas-subtitle">订阅与节点状态，一眼掌握。</div>
-      </div>
-      <div class="pagehead-actions">
-        <button class="btn" onclick="loadDashboard(true)">
+    <div class="page-actions">
+      <button class="btn btn-sm" onclick="loadDashboard(true)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3.5-7.1"/><path d="M21 3v6h-6"/></svg>
           刷新
         </button>
-        <button class="btn btn-primary" onclick="probeAllNodes()">
+        <button class="btn btn-sm btn-primary" onclick="probeAllNodes()">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
           立即测活
         </button>
-      </div>
     </div>
 
-    <!-- 首屏三栏：健康度 + 需要关注 -->
+        <!-- 首屏三栏：健康度 + 需要关注 -->
     <div class="dash-hero">
       <div class="card health-card">
         <div class="card-head">
@@ -2402,19 +2433,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
   <!-- Subscriptions -->
   <div class="page" id="page-subscribe">
-    <div class="atlas-pagehead">
-      <div>
-        <div class="atlas-eyebrow">资源</div>
-        <h2>订阅管理</h2>
-        <div class="atlas-subtitle">集中更新和管理订阅源。</div>
-      </div>
-      <button class="btn btn-primary" onclick="showAddSub()">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-        添加订阅
-      </button>
-    </div>
-
-    <div class="list-toolbar">
+        <div class="list-toolbar">
       <div class="search-box">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="subSearch" type="search" placeholder="搜索订阅名称或链接…" oninput="filterSubscriptions()" aria-label="搜索订阅">
@@ -2431,6 +2450,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       <select id="subSort" class="field-auto" onchange="sortSubscriptions()" aria-label="订阅排序">
         <option value="default">默认顺序</option><option value="name">名称 A–Z</option><option value="updated">最近更新</option><option value="nodes">节点数从多到少</option>
       </select>
+      <button class="btn btn-primary" onclick="showAddSub()">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        添加订阅
+      </button>
       <span id="subListCount" class="list-count"></span>
     </div>
 
@@ -2439,15 +2462,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
   <!-- Nodes -->
   <div class="page" id="page-nodes">
-    <div class="atlas-pagehead fade-up">
-      <div><div class="atlas-eyebrow">资源</div><h2>节点列表</h2><div class="atlas-subtitle">维护节点状态、连通性和输出范围。</div></div>
-      <button class="btn btn-primary" id="btnProbe" onclick="probeAllNodes()" title="通过 mihomo 核心对所有节点做真实测速（HTTP 延迟，含 Hysteria2/TUIC/WireGuard/AnyTLS/SSR 等全部协议）。测速完成后用于健康状态、排序与慢节点判定。">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
-        立即测速
-      </button>
-    </div>
-
-    <div class="nd-tip fade-up" id="nodeTip">
+        <div class="nd-tip fade-up" id="nodeTip">
       <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
       <div class="nd-tip-text"><b>锁定</b> = 无视探测与延迟，强制进配置；<b>移出配置</b> = 手工排除，不进入输出订阅；<b>恢复</b> = 重新参与系统筛选。锁定与移出互斥，操作一个会自动取消另一个。延迟为 mihomo 核心真实 HTTP 延迟（含 Hysteria2 / TUIC / WireGuard / AnyTLS / SSR 等全部协议），用于健康状态、排序与慢节点判定。</div>
       <button type="button" class="nd-tip-x" onclick="dismissNodeTip()" aria-label="关闭提示">
@@ -2468,6 +2483,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div class="nd-stat"><span>上次连通性探测</span><b id="statsLastProbe" class="nd-time">未测活</b></div>
         <span class="nd-stats-hint">去重依据：IP + 端口 + 协议</span>
         <div class="nd-stats-actions">
+          <button class="btn btn-sm btn-primary" id="btnProbe" onclick="probeAllNodes()" title="通过 mihomo 核心对所有节点做真实测速（HTTP 延迟，含 Hysteria2/TUIC/WireGuard/AnyTLS/SSR 等全部协议）。测速完成后用于健康状态、排序与慢节点判定。">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg>
+        立即测速
+      </button>
           <button class="btn btn-sm" id="btnGeoRedetect" onclick="redetectGeo('unlocated')" title="只为还没有国家码的服务器补全，已有的不重复查询">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
             补全国家码
@@ -2549,16 +2568,11 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
   <!-- Rules -->
   <div class="page" id="page-rules">
-    <div class="atlas-pagehead fade-up">
-      <div><div class="atlas-eyebrow">资源</div><h2>分流规则</h2><div class="atlas-subtitle">按优先级管理流量策略。</div></div>
-      <div class="rl-count-pill">
+        <div class="card rl-presets fade-up">
+      <div class="rl-presets-head">⚡ 快速预设 <span>点击覆盖当前勾选，配置跟随输出</span><div class="rl-count-pill">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></svg>
         已开启 <b id="rulesCount">0</b> 类规则
-      </div>
-    </div>
-
-    <div class="card rl-presets fade-up">
-      <div class="rl-presets-head">⚡ 快速预设 <span>点击覆盖当前勾选，配置跟随输出</span></div>
+      </div></div>
       <div class="rl-presets-row" id="presetBar"></div>
     </div>
 
@@ -2621,11 +2635,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
   </div>
   <!-- Output -->
   <div class="page" id="page-output">
-    <div class="atlas-pagehead fade-up">
-      <div><div class="atlas-eyebrow">发布</div><h2>输出配置</h2><div class="atlas-subtitle">生成并同步代理客户端配置。</div></div>
-    </div>
-
-    <div class="op-label">选择客户端格式</div>
+        <div class="op-label">选择客户端格式</div>
     <div class="op-formats fade-up" id="outputFormats" role="radiogroup" aria-label="选择客户端格式"></div>
 
     <div class="card op-link fade-up">
@@ -2700,15 +2710,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
   <!-- Settings -->
   <!-- 家宽实验（独立模块：只读写 home_lab:*） -->
   <div class="page" id="page-home-lab">
-    <div class="atlas-pagehead fade-up">
-      <div>
-        <div class="atlas-eyebrow">实验</div>
-        <h2>家宽实验</h2>
-        <div class="atlas-subtitle">从 VPN Gate 拉取免费中继，做端口连通与住宅 IP 评分；与项目节点 / 输出 / WARP 实验完全隔离。</div>
-      </div>
-    </div>
-
-    <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
+        <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
       <div class="st-sec-head">
         <span class="st-sec-ico">🏠</span>
         <div><h3>独立实验页</h3><p>只读写 home_lab:*，不进入节点列表、输出配置、测速或调度。</p></div>
@@ -2808,15 +2810,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
   <!-- WARP 实验页（独立模块：不写节点列表/输出） -->
   <div class="page" id="page-warp">
-    <div class="atlas-pagehead fade-up">
-      <div>
-        <div class="atlas-eyebrow">实验</div>
-        <h2>WARP 节点</h2>
-        <div class="atlas-subtitle">先验证端点通过率，再把通过的 H2 / H3 端点生成节点。</div>
-      </div>
-    </div>
-
-    <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
+        <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
       <div class="st-sec-head">
         <span class="st-sec-ico">🧪</span>
         <div><h3>独立实验页</h3><p>这里的节点只在本页展示，不会进入节点列表，也不会进入输出配置。</p></div>
@@ -2960,15 +2954,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 
   <!-- 链式实验（独立模块：只读 WARP/家宽实验，不写节点列表/输出） -->
   <div class="page" id="page-chain-lab">
-    <div class="atlas-pagehead fade-up">
-      <div>
-        <div class="atlas-eyebrow">实验</div>
-        <h2>链式实验</h2>
-        <div class="atlas-subtitle">把 WARP 入口和家宽出口组合成链式代理；两个实验页仍各自独立。</div>
-      </div>
-    </div>
-
-    <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
+        <div class="card st-section fade-up" style="border-color:color-mix(in srgb, var(--warn) 45%, var(--line));">
       <div class="st-sec-head">
         <span class="st-sec-ico">🔗</span>
         <div>
@@ -3078,11 +3064,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
   </div>
 
   <div class="page" id="page-settings">
-    <div class="atlas-pagehead">
-      <div><div class="atlas-eyebrow">系统</div><h2>设置</h2><div class="atlas-subtitle">管理运行参数和外观偏好。</div></div>
-    </div>
-
-    <div class="st-tabs-wrap">
+        <div class="st-tabs-wrap">
       <div class="segmented st-tabs" id="settingsTabs">
         <button type="button" data-tab="general" class="active"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg><span>常规</span></button>
         <button type="button" data-tab="proxy"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><span>网络代理</span></button>
@@ -3182,7 +3164,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             <div><h3>网络代理</h3><p>不填代理地址即为直连，零配置就能用。节点测活与测速始终直连。</p></div>
           </div>
           <div class="st-stack">
-            <div class="st-field">
+            <div class="st-field st-proxy-addr">
               <label class="st-label">① 代理地址</label>
               <div class="st-addr-row" id="proxyPartsRow">
                 <select class="st-input st-addr-proto" id="proxyProtocol" onchange="onProxyAddressInput()">
@@ -3211,13 +3193,13 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
               </label>
             </div>
 
-            <div class="st-field">
+            <div class="st-field st-proxy-targets">
               <label class="st-label">② 使用代理的目标</label>
               <div class="st-targets" id="proxyTargetsList"></div>
               <p class="st-hint">「自动」= 先直连（最多等 3 秒），不通再走代理；「代理」= 直接走代理；「直连」= 只走直连。命中绕过列表的地址始终直连。</p>
             </div>
 
-            <div class="st-field">
+            <div class="st-field st-proxy-bypass">
               <label class="st-label" for="settingProxyBypass">③ 绕过代理地址</label>
               <input class="st-input st-input-mono" id="settingProxyBypass" placeholder="localhost,127.0.0.1,192.168.0.0/16" autocomplete="off" oninput="renderBypassPresets()">
               <div class="st-chips" id="bypassPresets"></div>
@@ -4349,6 +4331,7 @@ function switchPage(page) {
   const from = state.currentPage;
   if (page !== 'nodes' && from === 'nodes' && page !== from) detachNodePage();
   state.currentPage = page;
+  document.body.classList.toggle('is-settings-page', page === 'settings');
   const sidebar = document.querySelector('.sidebar');
   const navToggle = document.getElementById('mobileNavToggle');
   if (sidebar && window.matchMedia('(max-width: 900px)').matches) {
