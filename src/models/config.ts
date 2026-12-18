@@ -53,8 +53,10 @@ export const KV_KEYS = {
   ruleCatalogMeta: 'rule-catalog-meta',
   /** v2.32: 节点健康历史（时序，追加写）key: health:hist:{fingerprint}:{timestamp} */
   healthHistory: (fingerprint: string, timestamp: number) => `health:hist:${fingerprint}:${timestamp}`,
-  /** v2.32: 节点健康最新快照（覆盖写）key: health:latest:{fingerprint} */
+  /** v2.54: 节点健康最新快照（覆盖写）key: health:latest:{fingerprint} */
   healthLatest: (fingerprint: string) => `health:latest:${fingerprint}`,
+  /** v2.54.9: 节点吞吐筛选最新结果（覆盖写）key: throughput:latest:{fingerprint} */
+  throughputLatest: (fingerprint: string) => `throughput:latest:${fingerprint}`,
   /** v2.32: 操作日志索引 */
   operationLogIndex: 'op_log:next_idx',
   /** v2.32: 操作日志数据 key: op_log:data:{idx} */

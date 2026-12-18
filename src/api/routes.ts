@@ -53,6 +53,16 @@ import {
   CORE_TEST_URLS_KEY,
   DEFAULT_CORE_TEST_URLS,
 } from '@/services/core-probe.service';
+import {
+  THROUGHPUT_TEST_URL_KEY,
+  THROUGHPUT_STAGE1_TIMEOUT_KEY,
+  THROUGHPUT_STAGE2_TIMEOUT_KEY,
+  getAllNodeThroughput,
+  getStoredThroughputSummary,
+  getThroughputJob,
+  startThroughputJob,
+  readThroughputSettings,
+} from '@/services/throughput-probe.service';
 import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/core-upgrade.service';
 import {
   CHAIN_LAB_LAST_CONFIG_KEY,
@@ -578,9 +588,12 @@ export function createApp(deps: AppDeps): Hono {
     // 输出国家组：非空时，未勾选国家（含未识别国家）的节点不进入输出配置
     const outputCountries = new Set(await config.getOutputCountries());
     const healthByFp = new Map(healthList.map(h => [h.fingerprint, h]));
+    const throughputList = await getAllNodeThroughput(storage);
+    const throughputByFp = new Map(throughputList.map(t => [t.fingerprint, t]));
     const mapper = (n: import('@/models/node').Node) => {
       const fp = nodeFingerprint(n);
       const h = healthByFp.get(fp);
+      const tp = throughputByFp.get(fp);
       // v2.50.0：所有协议统一由 mihomo 核心测速（含 UDP 协议），probeApplicable 恒 true。
       const probeApplicable = true;
       // v2.50.8：masque 不做国家码，即使 metadata 里有历史残留也不展示
@@ -614,6 +627,9 @@ export function createApp(deps: AppDeps): Hono {
         latency: h ? nodeLatencyMs(h) : null,
         healthTimestamp: h?.timestamp ?? null,
         error: h?.error ?? null,
+        throughputMbps: tp?.ok && tp.mbps != null ? tp.mbps : null,
+        throughputFailed: tp ? !tp.ok : false,
+        throughputTimestamp: tp?.timestamp ?? null,
       };
     };
     if (subscriptionId) {
@@ -1816,6 +1832,7 @@ export function createApp(deps: AppDeps): Hono {
     const subUpdate = await loadSubUpdateSchedule(repos.settings);
     const coreDropRaw = await repos.settings.get(CORE_DROP_LATENCY_KEY);
     const coreTestUrlsRaw = await repos.settings.get(CORE_TEST_URLS_KEY);
+    const throughputSettings = await readThroughputSettings(repos.settings);
     let coreTestUrls: string[] = DEFAULT_CORE_TEST_URLS;
     if (coreTestUrlsRaw) {
       try {
@@ -1844,6 +1861,9 @@ export function createApp(deps: AppDeps): Hono {
         sub_update_interval: subUpdate.enabled ? subUpdate.dayIntervalHours : 0,
         core_drop_latency_ms: coreDropRaw !== null ? parseInt(coreDropRaw, 10) : DEFAULT_CORE_DROP_LATENCY_MS,
         core_test_urls: coreTestUrls,
+        throughput_test_url: throughputSettings.url,
+        throughput_4mb_timeout_ms: throughputSettings.stage1TimeoutMs,
+        throughput_10mb_timeout_ms: throughputSettings.stage2TimeoutMs,
         // legacy alias（旧前端/旧客户端兼容）
         node_drop_latency_ms: coreDropRaw !== null ? parseInt(coreDropRaw, 10) : DEFAULT_CORE_DROP_LATENCY_MS,
         // 只回显用户真正保存过的值（脱敏）；未保存 = 空串，前端据此显示「未配置」
@@ -1880,6 +1900,9 @@ export function createApp(deps: AppDeps): Hono {
       node_drop_latency_ms?: number;
       core_drop_latency_ms?: number;
       core_test_urls?: unknown;
+      throughput_test_url?: unknown;
+      throughput_4mb_timeout_ms?: unknown;
+      throughput_10mb_timeout_ms?: unknown;
       proxy_url?: unknown;
       proxy_targets?: unknown;
       proxy_bypass?: unknown;
@@ -1979,6 +2002,26 @@ export function createApp(deps: AppDeps): Hono {
         return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: 'core_test_urls 须为 1-5 个 http(s) URL' } }, 400);
       }
       await repos.settings.set(CORE_TEST_URLS_KEY, JSON.stringify(urls));
+    }
+    if (body.throughput_test_url !== undefined) {
+      if (typeof body.throughput_test_url !== 'string' || !/^https?:\/\//i.test(body.throughput_test_url.trim())) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '吞吐测试地址须为 http(s) URL' } }, 400);
+      }
+      await repos.settings.set(THROUGHPUT_TEST_URL_KEY, body.throughput_test_url.trim());
+    }
+    if (body.throughput_4mb_timeout_ms !== undefined) {
+      const v = Number(body.throughput_4mb_timeout_ms);
+      if (!Number.isInteger(v) || v < 3000 || v > 120000) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '4MB 超时须为 3000-120000 的整数（毫秒）' } }, 400);
+      }
+      await repos.settings.set(THROUGHPUT_STAGE1_TIMEOUT_KEY, String(v));
+    }
+    if (body.throughput_10mb_timeout_ms !== undefined) {
+      const v = Number(body.throughput_10mb_timeout_ms);
+      if (!Number.isInteger(v) || v < 3000 || v > 180000) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '10MB 超时须为 3000-180000 的整数（毫秒）' } }, 400);
+      }
+      await repos.settings.set(THROUGHPUT_STAGE2_TIMEOUT_KEY, String(v));
     }
 
     // ============ 网络代理（v2.46.0：地址 + 5 项目标策略 + bypass） ============
@@ -2158,6 +2201,58 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/nodes/probe/status', requireAuth(auth), async (c) => {
     const { getProbeJob } = await import('@/services/node-probe.service');
     return c.json({ success: true, data: { job: getProbeJob() } });
+  });
+
+  // v2.55：吞吐筛选后台任务（4MB -> 10MB 串行，只测当前候选节点）
+  app.post('/api/nodes/throughput-probe', requireAuth(auth), async (c) => {
+    try {
+      const nodes = await config.getNodes();
+      const named = await config.autoNamed(nodes);
+      const allowCountries = new Set(await config.getOutputCountries());
+      const locked = new Set(await config.getLockedNodes());
+      const candidates = named.filter((n) => {
+        const fp = nodeFingerprint(n);
+        if (locked.has(fp)) return true;
+        if (allowCountries.size === 0) return true;
+        if (n.protocol === 'masque') return false;
+        const code = (n.metadata?.country || '').toUpperCase();
+        return !!code && allowCountries.has(code);
+      });
+      const { started, job } = startThroughputJob(candidates, storage);
+      return c.json({ success: true, data: { started, job } });
+    } catch (e) {
+      return c.json({ success: false, error: { code: 'THROUGHPUT_PROBE_FAILED', message: (e as Error).message } }, 500);
+    }
+  });
+
+  app.get('/api/nodes/throughput-probe/status', requireAuth(auth), async (c) => {
+    return c.json({
+      success: true,
+      data: {
+        job: getThroughputJob(),
+        summary: await getStoredThroughputSummary(storage),
+      },
+    });
+  });
+
+  app.get('/api/nodes/throughput-probe/candidates', requireAuth(auth), async (c) => {
+    try {
+      const nodes = await config.getNodes();
+      const named = await config.autoNamed(nodes);
+      const allowCountries = new Set(await config.getOutputCountries());
+      const locked = new Set(await config.getLockedNodes());
+      const candidates = named.filter((n) => {
+        const fp = nodeFingerprint(n);
+        if (locked.has(fp)) return true;
+        if (allowCountries.size === 0) return true;
+        if (n.protocol === 'masque') return false;
+        const code = (n.metadata?.country || '').toUpperCase();
+        return !!code && allowCountries.has(code);
+      });
+      return c.json({ success: true, data: { count: candidates.length } });
+    } catch (e) {
+      return c.json({ success: false, error: { code: 'THROUGHPUT_CANDIDATES_FAILED', message: (e as Error).message } }, 500);
+    }
   });
 
   // ============ 根路径（前端由 static 服务，后续实现） ============

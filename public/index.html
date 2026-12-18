@@ -1599,11 +1599,12 @@ tbody tr:hover { background: var(--surface2); }
 .nd-tls { display: inline-flex; color: var(--ok); }
 .nd-tls-na { color: var(--muted); font-size: 13px; }
 
-.nd-lat { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 136px; }
-.nd-lat-bar { height: 6px; flex: 1; overflow: hidden; border-radius: 999px; background: var(--surface2); }
-.nd-lat-fill { height: 100%; border-radius: 999px; transition: width .3s ease; }
-.nd-lat-num { width: 54px; flex: none; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.nd-lat { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; max-width: 136px; }
+.nd-lat-num { flex: none; width: auto; text-align: left; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nd-lat-num i { margin-left: 1px; font-size: 10px; font-style: normal; font-weight: 400; opacity: .6; }
+.nd-speed { flex: none; font-size: 12px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nd-speed-na { color: var(--muted); font-weight: 400; }
+.nd-speed-bad { color: var(--bad); }
 .nd-lat-na { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .nd-lat-timeout { font-size: 14px; font-weight: 500; color: var(--bad); }
 
@@ -2529,7 +2530,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           <th>协议</th>
           <th>地址</th>
           <th>TLS</th>
-          <th><button type="button" class="nd-th-sort" onclick="sortNodesByLatency()" title="点击切换连通性延迟排序（TCP/TLS 握手 RTT，非真实代理延迟）">连通性延迟<span class="nd-th-arrow" id="latencySortMark"></span></button></th>
+          <th><button type="button" class="nd-th-sort" onclick="sortNodesByLatency()" title="点击切换连通性延迟排序（TCP/TLS 握手 RTT，非真实代理延迟）">连通性<span class="nd-th-arrow" id="latencySortMark"></span></button></th>
           <th>状态</th>
           <th class="nd-cn">操作</th>
         </tr></thead>
@@ -3130,6 +3131,25 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
               <label class="st-label" for="settingCoreTestUrls">测试地址（每行一个，最多 5 个）</label>
               <textarea class="st-input" id="settingCoreTestUrls" rows="3" style="width:100%;min-height:76px;resize:vertical;font-family:var(--font-mono);font-size:12px" placeholder="https://www.gstatic.com/generate_204"></textarea>
               <p class="st-hint">按顺序 fallback；全部失败才判节点不通。默认 gstatic / cloudflare / apple。</p>
+            </div>
+            <div class="st-field">
+              <label class="st-label" for="settingThroughputTestUrl">吞吐筛选（4MB → 10MB，串行）</label>
+              <input class="st-input st-input-mono" id="settingThroughputTestUrl" placeholder="https://proof.ovh.net/files/10Mb.dat" autocomplete="off">
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
+                <label class="st-label" for="settingThroughput4Timeout" style="margin:0">4MB 超时（ms）
+                  <input class="st-input" id="settingThroughput4Timeout" type="number" min="3000" max="120000" step="1000" style="max-width:130px;margin-top:4px">
+                </label>
+                <label class="st-label" for="settingThroughput10Timeout" style="margin:0">10MB 超时（ms）
+                  <input class="st-input" id="settingThroughput10Timeout" type="number" min="3000" max="180000" step="1000" style="max-width:130px;margin-top:4px">
+                </label>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
+                <button type="button" class="btn btn-primary btn-sm" id="btnThroughputProbe" onclick="startThroughputProbe()">开始吞吐筛选</button>
+                <span class="st-hint" id="throughputProbeStatus"></span>
+              </div>
+              <p class="st-hint" id="throughputProbeCandidates"></p>
+              <p class="st-hint" id="throughputProbeSummary"></p>
+              <p class="st-hint">只测地区筛选 + 核心延迟阈值筛选后的候选节点；4MB 超时/中断淘汰，4MB 通过后测 10MB（只测一次），串行执行。测试结果用于从输出配置剔除低吞吐节点，不改变健康状态。</p>
             </div>
           </div>
         </div>
@@ -5574,16 +5594,23 @@ function nodeFlagOf(n) {
   return { flag: '🌐', label: name };
 }
 
-// 延迟单元格：进度条 + 数值（核心 HTTP 延迟：<300 绿 / <800 黄绿 / <2000 橙 / 其余红）
+// 连通性单元格：延迟毫秒 + 吞吐 Mbps（同一行；不再显示进度条）
 function latencyCell(n) {
   const l = nodeLatency(n);
+  let speed = '<span class="nd-speed nd-speed-na" title="尚未做吞吐筛选">—</span>';
+  if (n.throughputFailed) {
+    speed = '<span class="nd-speed nd-speed-bad" title="吞吐筛选未通过（4MB/10MB 超时或中断）">超时</span>';
+  } else if (n.throughputMbps != null && Number.isFinite(Number(n.throughputMbps))) {
+    const v = Number(n.throughputMbps);
+    const txt = v >= 100 ? v.toFixed(0) : v.toFixed(1);
+    const c = v >= 20 ? 'var(--ok)' : v >= 5 ? '#a3e635' : v >= 1 ? 'var(--warn)' : 'var(--bad)';
+    speed = `<span class="nd-speed" style="color:${c}" title="10MB 吞吐测试">${txt} Mbps</span>`;
+  }
   const known = !!state.nodeHealth[n.fingerprint] || n.latency != null || !!n.healthStatus;
-  if (!known) return '<span class="nd-lat-na">未探测</span>';
-  if (l == null) return '<span class="nd-lat-timeout">超时</span>';
+  if (!known) return `<div class="nd-lat"><span class="nd-lat-na">未探测</span>${speed}</div>`;
+  if (l == null) return `<div class="nd-lat"><span class="nd-lat-timeout">超时</span>${speed}</div>`;
   const c = l < 300 ? 'var(--ok)' : l < 800 ? '#a3e635' : l < 2000 ? 'var(--warn)' : 'var(--bad)';
-  const pct = Math.min(100, (l / 5000) * 100 + 4);
-  return `<div class="nd-lat"><div class="nd-lat-bar"><div class="nd-lat-fill" style="width:${pct.toFixed(1)}%;background:${c};box-shadow:0 0 10px ${c}"></div></div>`
-    + `<span class="nd-lat-num" style="color:${c}">${l}<i>ms</i></span></div>`;
+  return `<div class="nd-lat"><span class="nd-lat-num" style="color:${c}">${l}<i>ms</i></span>${speed}</div>`;
 }
 
 // 视窗校准：表头高度按实际测量写入；数据行高由 P0-B2 固定值统一驱动，
@@ -6089,6 +6116,93 @@ function renderProbeJobProgress(job) {
   }
 }
 
+// ===== 吞吐筛选（4MB -> 10MB）=====
+let _throughputPollTimer = null;
+function renderThroughputSummaryText(summary) {
+  const el = document.getElementById('throughputProbeSummary');
+  if (!el || !summary) return;
+  const mb = Number(summary.bytesTotal || 0) / 1048576;
+  const parts = [
+    `候选 ${summary.total}`,
+    `4MB 通过 ${summary.passed4} / 淘汰 ${summary.failed4}`,
+    `10MB 通过 ${summary.passed10} / 淘汰 ${summary.failed10}`,
+    `本轮流量 ${mb.toFixed(1)} MB`,
+  ];
+  if (summary.error) parts.push(summary.error);
+  el.textContent = parts.join(' · ');
+}
+async function loadThroughputSummary() {
+  const [res, cand] = await Promise.all([
+    api('/nodes/throughput-probe/status', { timeout: 15000 }),
+    api('/nodes/throughput-probe/candidates', { timeout: 30000 }).catch(() => null),
+  ]);
+  const d = (res && res.data) || {};
+  renderThroughputSummaryText(d.summary);
+  const cEl = document.getElementById('throughputProbeCandidates');
+  if (cEl && cand && cand.data && Number.isFinite(Number(cand.data.count))) {
+    const n = Number(cand.data.count);
+    cEl.textContent = `当前候选 ${n} 个（4MB 阶段最多 ${n}×4 = ${n * 4} MB；10MB 阶段按 4MB 通过数另计）`;
+  }
+  const st = document.getElementById('throughputProbeStatus');
+  if (st && d.job && (d.job.status === 'running' || d.job.status === 'queued')) {
+    st.textContent = `吞吐筛选中… 已完成 ${d.job.completed}/${d.job.total}`;
+    if (d.job.status === 'running') {
+      const btn = document.getElementById('btnThroughputProbe');
+      if (btn) btn.disabled = true;
+      if (!_throughputPollTimer) pollThroughputProbe();
+    }
+  }
+}
+function renderThroughputJob(job) {
+  const st = document.getElementById('throughputProbeStatus');
+  if (!st || !job) return;
+  if (job.status === 'queued') st.textContent = '排队中…';
+  else if (job.status === 'running') st.textContent = `吞吐筛选中… ${job.completed}/${job.total}（4MB → 10MB 串行）`;
+  else if (job.status === 'error') st.textContent = '筛选中止：' + (job.error || '未知错误');
+  else st.textContent = '筛选完成';
+}
+function pollThroughputProbe() {
+  if (_throughputPollTimer) clearTimeout(_throughputPollTimer);
+  _throughputPollTimer = setTimeout(async () => {
+    _throughputPollTimer = null;
+    let job = null;
+    try {
+      const res = await api('/nodes/throughput-probe/status', { timeout: 15000 });
+      const d = (res && res.data) || {};
+      job = d.job;
+      renderThroughputSummaryText(d.summary);
+      renderThroughputJob(job);
+      if (job && (job.status === 'done' || job.status === 'error')) {
+        const btn = document.getElementById('btnThroughputProbe');
+        if (btn) btn.disabled = false;
+        if (job.status === 'done') {
+          toast(`吞吐筛选完成：10MB 通过 ${job.passed10} / 淘汰 ${job.failed10}`);
+          loadNodes(true).catch(() => {});
+        } else {
+          toast('吞吐筛选中止：' + (job.error || '未知错误'), 'error');
+        }
+        return;
+      }
+    } catch {
+      // 单次轮询失败继续
+    }
+    pollThroughputProbe();
+  }, 1000);
+}
+async function startThroughputProbe() {
+  const btn = document.getElementById('btnThroughputProbe');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api('/nodes/throughput-probe', { method: 'POST', timeout: 15000 });
+    const d = (res && res.data) || {};
+    renderThroughputJob(d.job);
+    pollThroughputProbe();
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    toast('启动吞吐筛选失败：' + ((e && e.message) || '未知错误'), 'error');
+  }
+}
+
 async function probeAllNodes() {
   if (_taskBusy) return;
   _taskBusy = true;
@@ -6471,6 +6585,7 @@ async function loadOutputStatus() {
       if (ex.disabled) reasons.push('手动禁用 ' + ex.disabled);
       if (ex.dropped) reasons.push('已抛弃 ' + ex.dropped);
       if (ex.country) reasons.push('地区未启用 ' + ex.country);
+      if (ex.throughput) reasons.push('吞吐未通过 ' + ex.throughput);
       if (ex.removed) reasons.push('已删除 ' + ex.removed);
       if (reasons.length) parts.push('未进配置 ' + reasons.join(' / '));
       if (d.background && d.background.geoRetryActive) parts.push('国家码补全后台重试中');
@@ -7037,6 +7152,13 @@ function loadSettings(force = false) {
         const urls = Array.isArray(d.core_test_urls) ? d.core_test_urls : [];
         coreUrlsEl.value = urls.join('\n');
       }
+      const tpUrlEl = document.getElementById('settingThroughputTestUrl');
+      if (tpUrlEl) tpUrlEl.value = d.throughput_test_url || '';
+      const tp4El = document.getElementById('settingThroughput4Timeout');
+      if (tp4El) tp4El.value = String(d.throughput_4mb_timeout_ms ?? 15000);
+      const tp10El = document.getElementById('settingThroughput10Timeout');
+      if (tp10El) tp10El.value = String(d.throughput_10mb_timeout_ms ?? 30000);
+      if (typeof loadThroughputSummary === 'function') loadThroughputSummary().catch(() => {});
       syncSettingsSliders();
 
       // 节点清单、bypass 预设等元数据由后端下发，避免前后端各写一份漂移
@@ -9194,6 +9316,21 @@ async function saveSettings() {
     toast('测试地址须为 1-5 个 http(s) URL（每行一个）', 'error'); return;
   }
 
+  const tpUrlEl = document.getElementById('settingThroughputTestUrl');
+  const tp4El = document.getElementById('settingThroughput4Timeout');
+  const tp10El = document.getElementById('settingThroughput10Timeout');
+  let tpUrl = '';
+  let tp4 = NaN;
+  let tp10 = NaN;
+  if (tpUrlEl) {
+    tpUrl = (tpUrlEl.value || '').trim();
+    tp4 = parseInt(tp4El?.value || '', 10);
+    tp10 = parseInt(tp10El?.value || '', 10);
+    if (!/^https?:\/\/\S+$/i.test(tpUrl)) { toast('吞吐测试地址须为 http(s) URL', 'error'); return; }
+    if (!Number.isInteger(tp4) || tp4 < 3000 || tp4 > 120000) { toast('4MB 超时必须为 3000-120000 的整数（毫秒）', 'error'); return; }
+    if (!Number.isInteger(tp10) || tp10 < 3000 || tp10 > 180000) { toast('10MB 超时必须为 3000-180000 的整数（毫秒）', 'error'); return; }
+  }
+
   const proxy = currentProxyFormValues();
   if (proxy.url && !/^https?:\/\/\S+$/i.test(proxy.url)) {
     toast('代理地址格式不对：应为 http://IP:端口（或用「高级」填完整地址）', 'error'); return;
@@ -9211,6 +9348,11 @@ async function saveSettings() {
       core_drop_latency_ms: dropLat,
       core_test_urls: coreUrlsRaw,
     };
+    if (tpUrlEl) {
+      body.throughput_test_url = tpUrl;
+      body.throughput_4mb_timeout_ms = tp4;
+      body.throughput_10mb_timeout_ms = tp10;
+    }
     const prev = proxyFormSnapshot;
     if (prev) {
       if (proxy.url !== prev.url) body.proxy_url = proxy.url;

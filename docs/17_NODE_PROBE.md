@@ -236,7 +236,7 @@ probe:schema_version  ← "1"  历史记录结构代次（仅在结构真正不�
 
 | 列 | 内容 | 交互 |
 |---|---|---|
-| 连通性延迟 | 最新 TCP/TLS 握手 RTT（UDP 节点显示「不适用」） | 点击排序（升/降） |
+| 连通性 | 同一行左侧：带颜色的毫秒延迟（TCP/TLS 握手 RTT）；右侧：10MB 吞吐 Mbps（未测 `—`、失败 `超时`） | 点击排序（升/降） |
 | 状态 | alive / dead / timeout / error / 不适用 / 🚫 已抛弃 图标 | 点击弹历史趋势折线 |
 | 操作 | 「⚡立即连通性探测」 | 触发全量探测 |
 
@@ -245,3 +245,13 @@ probe:schema_version  ← "1"  历史记录结构代次（仅在结构真正不�
   `probeApplicable` 字段由 `/api/nodes` 返回（`isProbeApplicable(protocol)`）。
 - 默认排序 `defaultNodeOrder`：国家码分组 → 评分降序 → 延迟升序 → 未识别国家排最后。
 - 已抛弃节点不隐藏，标 🚫 置灰，顶部显示抛弃计数。
+
+## 10. 吞吐筛选（v2.54.9，throughput-probe.service.ts）
+
+- **候选范围**：`getNodes()`（去重、禁用、健康抛弃、延迟阈值过滤）→ `autoNamed()` 写入国家码 → 输出国家组过滤；锁定节点也纳入测速候选，但输出时锁定豁免。
+- **串行流程**：4MB Range（`bytes=0-4194303`，默认 15s）→ 完整 10MB（默认 30s，每节点只测一次）；任一超时、中断、字节不足即判定失败；不设额外重试。
+- **安全中止**：若候选 >0 且 4MB 通过 0 个，或 4MB 有通过但 10MB 通过 0 个，任务标记 `error` 且不写入任何淘汰结果。
+- **结果**：`throughput:latest:{fingerprint}`（TTL 30 天，读取时仅 7 天内有效）；`throughput:summary` 保存最近一轮汇总与 `bytesTotal`。不修改 `health:latest` / 历史。
+- **输出过滤**：`generate()` 在现有国家过滤之后剔除 7 天内吞吐失败节点（锁定豁免）；`GET /api/output/status` 的 `excluded.throughput` 统计该原因。
+- **接口**：`POST /api/nodes/throughput-probe` 启动后台任务；`GET /api/nodes/throughput-probe/status` 返回 `job` + `summary`；`GET /api/nodes/throughput-probe/candidates` 返回当前候选数（用于设置页流量预估）。
+- **设置**：`setting:throughput_test_url`（默认 `https://proof.ovh.net/files/10Mb.dat`）、`setting:throughput_4mb_timeout_ms`（15000）、`setting:throughput_10mb_timeout_ms`（30000）。

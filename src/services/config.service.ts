@@ -20,6 +20,7 @@ import { createOperationLog } from './operation-log.service';
 import { KVStorage } from '@/storage/kv';
 import { COUNTRIES, countryFlag, countryDisplayName } from '@/data/country-codes';
 import { getAllNodeHealth, nodeLatencyMs, type NodeHealthLatest } from './node-probe.service';
+import { getFailedThroughputFingerprints } from './throughput-probe.service';
 import type { FetchFn } from '@/engine/http-client';
 
 /** 协议 → 配置显示名（与前端 displayProtocol 一致） */
@@ -269,6 +270,8 @@ export interface OutputStatus {
       dropped: number;
       /** 所在国家不在输出国家组白名单内（含未识别国家） */
       country: number;
+      /** 吞吐筛选（4MB/10MB）未通过 */
+      throughput: number;
     };
   };
 }
@@ -691,9 +694,18 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
       // 输出国家组过滤（必须在 smartRename 之后：此时 metadata.country 才被写入）。
       // 空集合 = 不过滤；锁定节点强制保留；未识别国家默认排除。
       const allowCountries = new Set(await this.getOutputCountries());
-      const outputNodes = allowCountries.size === 0
+      const countryNodes = allowCountries.size === 0
         ? nodes
         : nodes.filter((n) => isCountryAllowed(n, allowCountries, lockedSet));
+
+      // v2.54.9: 吞吐筛选（4MB -> 10MB）不合格节点不进入配置；锁定节点豁免；
+      // 未测过 / 结果过期的节点默认保留，避免功能上线前误清空。
+      const throughputFailed = await getFailedThroughputFingerprints(kv);
+      const outputNodes = countryNodes.filter((n) => {
+        const fp = nodeFingerprint(n);
+        if (lockedSet.has(fp)) return true;
+        return !throughputFailed.has(fp);
+      });
 
       let content = '';
       switch (format) {
@@ -752,6 +764,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
       const dropped = new Set(await this.getDroppedNodes());
       const locked = new Set(await this.getLockedNodes());
       const allowCountries = new Set(await this.getOutputCountries());
+      const throughputFailed = await getFailedThroughputFingerprints(kv);
 
       // 国家过滤生效时，必须先解析国家码（与 generate() 同源：smartRename 写 metadata.country）。
       // 只在过滤开启时解析，避免无谓的外部查询；生成过一次后 ip_geo 缓存已热。
@@ -772,6 +785,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
         disabled: 0,
         dropped: 0,
         country: 0,
+        throughput: 0,
       };
       let inOutput = 0;
       // v2.47.0：输出页统计卡需要「锁定节点」「覆盖地区」，与 inOutput 同口径一次算出
@@ -794,6 +808,9 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
           continue;
         } else if (!isCountryAllowed(n, allowCountries, locked)) {
           excluded.country++;
+          continue;
+        } else if (throughputFailed.has(fp)) {
+          excluded.throughput++;
           continue;
         } else {
           inOutput++;
