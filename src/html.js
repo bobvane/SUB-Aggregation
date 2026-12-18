@@ -2213,6 +2213,15 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
 .st-account-fields .st-field { min-width: 0; }
 @media (max-width: 520px) { .st-account-fields { grid-template-columns: 1fr; } }
 
+.sync-history { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; padding-right: 4px; }
+.sync-history-empty { padding: 12px; border: 1px dashed var(--line); border-radius: 12px; font-size: 12px; color: var(--muted); text-align: center; }
+.sync-history-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface2) 45%, transparent); display: flex; flex-direction: column; gap: 7px; }
+.sync-history-item.is-fail { border-color: color-mix(in srgb, var(--bad) 28%, var(--line)); }
+.sync-history-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sync-history-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sync-history-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.sync-history-meta-row b { color: var(--fg); font-weight: 500; }
+.sync-history-err { color: var(--bad); word-break: break-word; }
 /* —— 密码强度 —— */
 .st-strength { display: flex; align-items: center; gap: 12px; padding-top: 8px; }
 .st-strength-bars { display: flex; flex: 1; gap: 6px; }
@@ -3202,7 +3211,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
                 <button type="button" class="btn btn-sm" onclick="pushSyncNow()" id="btnSyncPush">立即推送</button>
                 <span class="st-hint" id="syncStatus"></span>
               </div>
-              <p class="st-hint" id="syncSummary"></p>
+              <div class="sync-history" id="syncHistory" aria-live="polite"></div>
               <div><button class="btn btn-primary st-save-btn" onclick="saveSettings()"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg><span>保存</span></button></div>
             </div>
           </div>
@@ -6520,30 +6529,63 @@ function _syncTime(ts) {
   if (!ts) return '—';
   try { return new Date(ts).toLocaleString('zh-CN', { hour12: false }); } catch { return '—'; }
 }
+function syncHistoryItemHTML(r) {
+  const ok = r.ok !== false;
+  const isPush = r.type === 'push';
+  const label = isPush ? (ok ? '推送成功' : '推送失败') : (ok ? '接收成功' : '接收失败');
+  const badge = \`<span class="badge \${ok ? 'badge-ok' : 'badge-bad'}">\${label}</span>\`;
+  const metas = [];
+  if (isPush) {
+    const addr = r.peerUrl || r.endpoint || '';
+    if (addr) metas.push(\`<span><b>地址</b> \${escHtml(addr)}</span>\`);
+    const nodes = r.nodes ?? r.sentNodes ?? Math.max(Number(r.sentHealth || 0), Number(r.sentThroughput || 0));
+    metas.push(\`<span><b>节点</b> \${Number(nodes) || 0}</span>\`);
+    if (ok) {
+      metas.push(\`<span>健康 \${Number(r.sentHealth || 0)} · 吞吐 \${Number(r.sentThroughput || 0)}</span>\`);
+      if (r.durationMs != null) metas.push(\`<span>耗时 \${Number(r.durationMs)}ms</span>\`);
+    } else if (r.error) {
+      metas.push(\`<span class="sync-history-err">\${escHtml(r.error)}</span>\`);
+    }
+  } else {
+    const nodes = r.nodes ?? r.nodesAccepted ?? (Number(r.healthAccepted || 0) + Number(r.throughputAccepted || 0));
+    metas.push(\`<span><b>节点</b> \${Number(nodes) || 0}</span>\`);
+    if (ok) {
+      metas.push(\`<span>健康接受 \${Number(r.healthAccepted || 0)} · 吞吐接受 \${Number(r.throughputAccepted || 0)}</span>\`);
+      const stale = Number(r.stale || 0);
+      const mismatch = Number(r.mismatch || 0);
+      const unknown = Number(r.unknown || 0);
+      if (stale || mismatch || unknown) {
+        metas.push(\`<span>跳过：过期 \${stale} / 不匹配 \${mismatch} / 未知 \${unknown}</span>\`);
+      }
+    } else if (r.error) {
+      metas.push(\`<span class="sync-history-err">\${escHtml(r.error)}</span>\`);
+    }
+  }
+  return \`<div class="sync-history-item\${ok ? '' : ' is-fail'}">
+    <div class="sync-history-top">\${badge}<span class="sync-history-time">\${escHtml(_syncTime(r.timestamp))}</span></div>
+    <div class="sync-history-meta-row">\${metas.join('')}</div>
+  </div>\`;
+}
 function renderSyncSettingsStatus(d) {
   const st = document.getElementById('syncStatus');
-  const sum = document.getElementById('syncSummary');
+  const box = document.getElementById('syncHistory');
   if (!d) return;
   const token = String(d.sync_token || '').trim();
   const url = String(d.sync_peer_url || '').trim();
+  const autoPush = d.sync_auto_push !== false;
   if (st) {
     if (!token) st.textContent = '同步未启用：填写配对哈希并保存后即可接收/推送';
     else if (!url) st.textContent = '已配置配对哈希（可接收推送）；未填写 VPS 地址，暂不推送';
-    else st.textContent = '已配置：可接收推送，测速/吞吐完成后自动推送（也可手动立即推送）';
+    else st.textContent = autoPush
+      ? '已配置：可接收推送，测速/吞吐完成后自动推送（也可手动立即推送）'
+      : '已配置：可接收推送；自动推送已关闭，可手动立即推送';
   }
-  if (sum) {
-    const parts = [];
-    if (d.sync_last_push) {
-      const p = d.sync_last_push;
-      parts.push(p.ok
-        ? \`上次推送 \${_syncTime(p.timestamp)}：成功（健康 \${p.sentHealth ?? 0} / 吞吐 \${p.sentThroughput ?? 0}，\${p.durationMs ?? 0}ms）\`
-        : \`上次推送 \${_syncTime(p.timestamp)}：失败 \${p.error || ''}\`);
-    }
-    if (d.sync_last_receive) {
-      const r = d.sync_last_receive;
-      parts.push(\`上次接收 \${_syncTime(r.timestamp)}：健康 \${r.healthAccepted ?? 0}、吞吐 \${r.throughputAccepted ?? 0}（过期 \${Number(r.healthStale || 0) + Number(r.throughputStale || 0)} / 节点不匹配 \${Number(r.healthUnknown || 0) + Number(r.throughputUnknown || 0) + Number(r.healthHashMismatch || 0) + Number(r.throughputHashMismatch || 0)}）\`);
-    }
-    sum.textContent = parts.join(' · ') || '暂无同步记录';
+  if (box) {
+    const list = Array.isArray(d.sync_history) ? d.sync_history.slice() : [];
+    list.sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+    box.innerHTML = list.length
+      ? list.slice(0, 20).map(syncHistoryItemHTML).join('')
+      : '<div class="sync-history-empty">暂无同步记录</div>';
   }
 }
 async function loadSyncStatus() {
@@ -6588,7 +6630,7 @@ async function pushSyncNow() {
     const res = await api('/sync/push', { method: 'POST', timeout: 60000 });
     const d = (res && res.data) || {};
     const remote = d.remote || {};
-    toast(\`推送完成：健康 \${d.sentHealth ?? 0} / 吞吐 \${d.sentThroughput ?? 0}（对端接收 \${Number(remote.healthAccepted || 0) + Number(remote.throughputAccepted || 0)}）\`);
+    toast(\`推送完成：节点 \${d.sentNodes ?? Math.max(Number(d.sentHealth || 0), Number(d.sentThroughput || 0))}（健康 \${d.sentHealth ?? 0} / 吞吐 \${d.sentThroughput ?? 0}，对端接受 \${Number(remote.nodesAccepted || 0) || Number(remote.healthAccepted || 0) + Number(remote.throughputAccepted || 0)}）\`);
     await loadSyncStatus();
   } catch (e) {
     toast('推送失败：' + ((e && e.message) || '未知错误'), 'error');

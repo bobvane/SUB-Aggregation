@@ -13,6 +13,8 @@ import {
   mergeSyncPayload,
   pushSyncResults,
   readSyncSettings,
+  readSyncHistory,
+  SYNC_HISTORY_KEY,
 } from '@/services/sync.service';
 import { nodeConnectivityHash } from '@/services/node-probe.service';
 
@@ -114,7 +116,15 @@ describe('sync service', () => {
     const r2 = await mergeSyncPayload(receiver2, payload, { repos: repos2 });
     expect(r2.healthAccepted).toBe(1);
     expect(r2.throughputAccepted).toBe(1);
+    expect(r2.nodesAccepted).toBe(1);
     expect(r2.receivedAt).toBeGreaterThan(0);
+    const recvHist = await readSyncHistory(receiver2);
+    expect(recvHist.length).toBe(1);
+    expect(recvHist[0].type).toBe('receive');
+    expect(recvHist[0].ok).toBe(true);
+    expect(recvHist[0].nodes).toBe(1);
+    expect(recvHist[0].healthAccepted).toBe(1);
+    expect(recvHist[0].throughputAccepted).toBe(1);
 
     // hash mismatch (node changed credentials)
     const changedA = mkNode('a', 'uuid-a-new');
@@ -159,8 +169,21 @@ describe('sync service', () => {
     expect(seenToken).toBe('secret-token');
     expect(seenBody).toContain('fingerprint');
     expect(res.sentHealth).toBe(1);
+    expect(res.sentNodes).toBe(1);
     const last = JSON.parse((await kv.get('sync:last_push'))!);
     expect(last.ok).toBe(true);
     expect(last.sentHealth).toBe(1);
+    expect(last.endpoint).toBe('https://vps.example.com/api/sync/ingest');
+    const pushHist = await readSyncHistory(kv);
+    expect(pushHist.length).toBe(1);
+    expect(pushHist[0].type).toBe('push');
+    expect(pushHist[0].ok).toBe(true);
+    expect(pushHist[0].peerUrl).toBe('vps.example.com');
+    expect(pushHist[0].endpoint).toBe('https://vps.example.com/api/sync/ingest');
+    expect(pushHist[0].nodes).toBe(1);
+    expect(pushHist[0].sentHealth).toBe(1);
+    expect(pushHist[0].durationMs).toBeGreaterThanOrEqual(0);
+    const rawHist = JSON.parse((await kv.get(SYNC_HISTORY_KEY))!);
+    expect(Array.isArray(rawHist)).toBe(true);
   });
 });

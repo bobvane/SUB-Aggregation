@@ -23,6 +23,8 @@ export const SYNC_TOKEN_KEY = 'sync_token';
 export const SYNC_AUTO_PUSH_KEY = 'sync_auto_push';
 export const SYNC_PAYLOAD_VERSION = 1;
 export const SYNC_MAX_PAYLOAD_BYTES = 5 * 1024 * 1024;
+export const SYNC_HISTORY_KEY = 'sync:history';
+export const SYNC_HISTORY_LIMIT = 30;
 
 export interface SyncSettings {
   peerUrl: string;
@@ -47,7 +49,27 @@ export interface SyncPayload {
   throughput: SyncThroughputItem[];
 }
 
+export interface SyncHistoryRecord {
+  id: string;
+  type: 'push' | 'receive';
+  timestamp: number;
+  ok: boolean;
+  endpoint?: string;
+  peerUrl?: string;
+  nodes?: number;
+  sentHealth?: number;
+  sentThroughput?: number;
+  healthAccepted?: number;
+  throughputAccepted?: number;
+  stale?: number;
+  mismatch?: number;
+  unknown?: number;
+  durationMs?: number;
+  error?: string;
+}
+
 export interface SyncMergeResult {
+  nodesAccepted: number;
   healthAccepted: number;
   healthStale: number;
   healthHashMismatch: number;
@@ -64,6 +86,7 @@ export interface SyncMergeResult {
 export interface SyncPushResult {
   ok: boolean;
   endpoint: string;
+  sentNodes: number;
   sentHealth: number;
   sentThroughput: number;
   durationMs: number;
@@ -92,6 +115,87 @@ export function verifySyncToken(incoming: string, stored: string): boolean {
   const b = Buffer.from((stored || '').trim(), 'utf8');
   if (a.length === 0 || b.length === 0 || a.length !== b.length) return false;
   return timingSafeEqual(a, b);
+}
+
+/** 追加一条推送/接收记录（最新在前，最多保留 30 条） */
+export async function appendSyncHistory(
+  storage: { get(key: string): Promise<string | null>; put(key: string, value: string): Promise<void> },
+  record: Omit<SyncHistoryRecord, 'id'>
+): Promise<SyncHistoryRecord> {
+  let list: SyncHistoryRecord[] = [];
+  try {
+    const raw = await storage.get(SYNC_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed.filter((x) => x && typeof x === 'object') as SyncHistoryRecord[];
+    }
+  } catch { /* ignore corrupted history */ }
+  const full: SyncHistoryRecord = { ...record, id: `${record.type}-${record.timestamp}-${randomBytes(4).toString('hex')}` };
+  list.unshift(full);
+  if (list.length > SYNC_HISTORY_LIMIT) list.length = SYNC_HISTORY_LIMIT;
+  await storage.put(SYNC_HISTORY_KEY, JSON.stringify(list));
+  return full;
+}
+
+/** 读取同步记录；旧版本只有 last_push/last_receive 时自动兼容成一条记录 */
+export async function readSyncHistory(storage: { get(key: string): Promise<string | null> }): Promise<SyncHistoryRecord[]> {
+  let list: SyncHistoryRecord[] = [];
+  try {
+    const raw = await storage.get(SYNC_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed.filter((x) => x && typeof x === 'object') as SyncHistoryRecord[];
+    }
+  } catch { /* ignore */ }
+  if (list.length === 0) {
+    const peerRaw = (await storage.get(KV_KEYS.setting(SYNC_PEER_URL_KEY)) || '').trim();
+    const pushRaw = await storage.get('sync:last_push');
+    const recvRaw = await storage.get('sync:last_receive');
+    if (pushRaw) {
+      try {
+        const p = JSON.parse(pushRaw) as Record<string, unknown>;
+        if (p && typeof p.timestamp === 'number') {
+          list.push({
+            id: `legacy-push-${p.timestamp}`,
+            type: 'push',
+            timestamp: p.timestamp,
+            ok: p.ok !== false,
+            endpoint: typeof p.endpoint === 'string' ? p.endpoint : '',
+            peerUrl: peerRaw,
+            nodes: typeof p.nodes === 'number' ? p.nodes : Math.max(Number(p.sentHealth || 0), Number(p.sentThroughput || 0)),
+            sentHealth: Number(p.sentHealth || 0),
+            sentThroughput: Number(p.sentThroughput || 0),
+            durationMs: Number(p.durationMs || 0),
+            error: typeof p.error === 'string' ? p.error : undefined,
+          });
+        }
+      } catch { /* ignore */ }
+    }
+    if (recvRaw) {
+      try {
+        const r = JSON.parse(recvRaw) as Record<string, unknown>;
+        if (r && typeof r.timestamp === 'number') {
+          const stale = Number(r.healthStale || 0) + Number(r.throughputStale || 0);
+          const mismatch = Number(r.healthHashMismatch || 0) + Number(r.throughputHashMismatch || 0);
+          const unknown = Number(r.healthUnknown || 0) + Number(r.throughputUnknown || 0);
+          list.push({
+            id: `legacy-receive-${r.timestamp}`,
+            type: 'receive',
+            timestamp: r.timestamp,
+            ok: r.ok !== false,
+            nodes: typeof r.nodesAccepted === 'number' ? r.nodesAccepted : (Number(r.healthAccepted || 0) + Number(r.throughputAccepted || 0)),
+            healthAccepted: Number(r.healthAccepted || 0),
+            throughputAccepted: Number(r.throughputAccepted || 0),
+            stale,
+            mismatch,
+            unknown,
+          });
+        }
+      } catch { /* ignore */ }
+    }
+    list.sort((a, b) => b.timestamp - a.timestamp);
+  }
+  return list;
 }
 
 /**
@@ -202,6 +306,7 @@ export async function mergeSyncPayload(
   opts?: { repos?: Repositories }
 ): Promise<SyncMergeResult> {
   const result: SyncMergeResult = {
+    nodesAccepted: 0,
     healthAccepted: 0,
     healthStale: 0,
     healthHashMismatch: 0,
@@ -225,6 +330,7 @@ export async function mergeSyncPayload(
 
   const repos = opts?.repos ?? createRepositories(storage);
   const nodeMap = await buildNodeHashMap(repos);
+  const acceptedFps = new Set<string>();
   let changed = false;
 
   for (const raw of healthItems) {
@@ -237,6 +343,7 @@ export async function mergeSyncPayload(
     if (existingTs >= raw.timestamp) { result.healthStale++; continue; }
     await storage.put(key, JSON.stringify(stripNodeHash(raw)));
     result.healthAccepted++;
+    acceptedFps.add(raw.fingerprint);
     changed = true;
   }
 
@@ -250,13 +357,30 @@ export async function mergeSyncPayload(
     if (existingTs >= raw.timestamp) { result.throughputStale++; continue; }
     await storage.put(key, JSON.stringify(stripNodeHash(raw)));
     result.throughputAccepted++;
+    acceptedFps.add(raw.fingerprint);
     changed = true;
   }
 
+  result.nodesAccepted = acceptedFps.size;
   if (changed) {
     try { await invalidateSnapshotVersion(storage); } catch { /* ignore */ }
   }
   await storage.put('sync:last_receive', JSON.stringify({ timestamp: result.receivedAt, ok: true, ...result }));
+  try {
+    await appendSyncHistory(storage, {
+      type: 'receive',
+      timestamp: result.receivedAt,
+      ok: true,
+      nodes: result.nodesAccepted,
+      healthAccepted: result.healthAccepted,
+      throughputAccepted: result.throughputAccepted,
+      stale: result.healthStale + result.throughputStale,
+      mismatch: result.healthHashMismatch + result.throughputHashMismatch,
+      unknown: result.healthUnknown + result.throughputUnknown,
+    });
+  } catch (e) {
+    logWarn('sync', '写入接收历史失败', { error: (e as Error).message });
+  }
   logInfo('sync', '接收同步结果', {
     healthAccepted: result.healthAccepted,
     healthStale: result.healthStale,
@@ -295,11 +419,12 @@ export async function pushSyncResults(
   const settings = await readSyncSettings(storage);
   if (!settings.peerUrl) throw new Error('未填写推送地址（VPS 域名或 IP）');
   if (!settings.token) throw new Error('未填写配对哈希');
-  const endpoint = normalizeSyncEndpoint(settings.peerUrl);
+  let endpoint = '';
   const repos = opts?.repos ?? createRepositories(storage);
   const fetcher = opts?.fetcher ?? (globalThis.fetch.bind(globalThis) as typeof fetch);
   const startedAt = Date.now();
   try {
+    endpoint = normalizeSyncEndpoint(settings.peerUrl);
     const payload = await buildSyncPayload(storage, repos);
     const body = JSON.stringify(payload);
     let res: Response;
@@ -326,9 +451,14 @@ export async function pushSyncResults(
       throw new Error(json?.error?.message || '对端返回格式异常');
     }
     const durationMs = Date.now() - startedAt;
+    const sentNodes = new Set<string>([
+      ...payload.health.map((h) => h.fingerprint),
+      ...payload.throughput.map((t) => t.fingerprint),
+    ]).size;
     const result: SyncPushResult = {
       ok: true,
       endpoint,
+      sentNodes,
       sentHealth: payload.health.length,
       sentThroughput: payload.throughput.length,
       durationMs,
@@ -337,12 +467,30 @@ export async function pushSyncResults(
     const status = {
       timestamp: Date.now(),
       ok: true,
+      endpoint,
+      peerUrl: settings.peerUrl,
+      nodes: sentNodes,
       sentHealth: result.sentHealth,
       sentThroughput: result.sentThroughput,
       durationMs,
       remote: result.remote,
     };
     await storage.put('sync:last_push', JSON.stringify(status));
+    try {
+      await appendSyncHistory(storage, {
+        type: 'push',
+        timestamp: status.timestamp,
+        ok: true,
+        endpoint,
+        peerUrl: settings.peerUrl,
+        nodes: sentNodes,
+        sentHealth: result.sentHealth,
+        sentThroughput: result.sentThroughput,
+        durationMs,
+      });
+    } catch (e) {
+      logWarn('sync', '写入推送历史失败', { error: (e as Error).message });
+    }
     logInfo('sync', '推送同步结果成功', {
       endpoint,
       sentHealth: result.sentHealth,
@@ -353,8 +501,12 @@ export async function pushSyncResults(
     return result;
   } catch (e) {
     const msg = (e as Error).message || '同步失败';
-    const status = { timestamp: Date.now(), ok: false, error: msg };
+    const ts = Date.now();
+    const status = { timestamp: ts, ok: false, error: msg, endpoint, peerUrl: settings.peerUrl };
     try { await storage.put('sync:last_push', JSON.stringify(status)); } catch { /* ignore */ }
+    try {
+      await appendSyncHistory(storage, { type: 'push', timestamp: ts, ok: false, endpoint, peerUrl: settings.peerUrl, error: msg });
+    } catch { /* ignore */ }
     logError('sync', '推送同步结果失败', { endpoint, error: msg });
     throw e;
   }

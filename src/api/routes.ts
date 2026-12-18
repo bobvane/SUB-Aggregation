@@ -76,6 +76,8 @@ import {
   verifySyncToken,
   mergeSyncPayload,
   pushSyncResults,
+  readSyncHistory,
+  appendSyncHistory,
   SYNC_MAX_PAYLOAD_BYTES,
 } from '@/services/sync.service';
 import {
@@ -1870,9 +1872,10 @@ export function createApp(deps: AppDeps): Hono {
     const coreDropRaw = await repos.settings.get(CORE_DROP_LATENCY_KEY);
     const coreTestUrlsRaw = await repos.settings.get(CORE_TEST_URLS_KEY);
     const throughputSettings = await readThroughputSettings(repos.settings);
-    const syncSettings = await readSyncSettings(repos.settings);
+    const syncSettings = await readSyncSettings(storage);
     const syncLastPushRaw = await repos.settings.get('sync:last_push');
     const syncLastReceiveRaw = await repos.settings.get('sync:last_receive');
+    const syncHistory = await readSyncHistory(storage);
     let syncLastPush: unknown = null;
     let syncLastReceive: unknown = null;
     try { syncLastPush = syncLastPushRaw ? JSON.parse(syncLastPushRaw) : null; } catch { syncLastPush = null; }
@@ -1913,6 +1916,7 @@ export function createApp(deps: AppDeps): Hono {
         sync_auto_push: syncSettings.autoPush,
         sync_last_push: syncLastPush,
         sync_last_receive: syncLastReceive,
+        sync_history: syncHistory,
         // legacy alias（旧前端/旧客户端兼容）
         node_drop_latency_ms: coreDropRaw !== null ? parseInt(coreDropRaw, 10) : DEFAULT_CORE_DROP_LATENCY_MS,
         // 只回显用户真正保存过的值（脱敏）；未保存 = 空串，前端据此显示「未配置」
@@ -2290,8 +2294,12 @@ export function createApp(deps: AppDeps): Hono {
       const result = await mergeSyncPayload(storage, payload);
       return c.json({ success: true, data: result });
     } catch (e) {
-      logWarn('sync', '同步数据解析/合并失败', { error: (e as Error).message });
-      return c.json({ success: false, error: { code: 'SYNC_INVALID', message: (e as Error).message } }, 400);
+      const msg = (e as Error).message || '同步数据非法';
+      try {
+        await appendSyncHistory(storage, { type: 'receive', timestamp: Date.now(), ok: false, nodes: 0, error: msg });
+      } catch { /* ignore */ }
+      logWarn('sync', '同步数据解析/合并失败', { error: msg });
+      return c.json({ success: false, error: { code: 'SYNC_INVALID', message: msg } }, 400);
     }
   });
 
