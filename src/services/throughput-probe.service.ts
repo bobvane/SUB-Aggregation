@@ -25,8 +25,8 @@ export const THROUGHPUT_STAGE1_TIMEOUT_KEY = 'throughput_4mb_timeout_ms';
 export const THROUGHPUT_STAGE2_TIMEOUT_KEY = 'throughput_10mb_timeout_ms';
 
 export const DEFAULT_THROUGHPUT_TEST_URL = 'https://proof.ovh.net/files/10Mb.dat';
-export const DEFAULT_THROUGHPUT_STAGE1_TIMEOUT_MS = 15000;
-export const DEFAULT_THROUGHPUT_STAGE2_TIMEOUT_MS = 30000;
+export const DEFAULT_THROUGHPUT_STAGE1_TIMEOUT_MS = 10000;
+export const DEFAULT_THROUGHPUT_STAGE2_TIMEOUT_MS = 15000;
 export const THROUGHPUT_STAGE1_BYTES = 4 * 1024 * 1024;
 export const THROUGHPUT_STAGE2_BYTES = 10 * 1024 * 1024;
 export const THROUGHPUT_RESULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;

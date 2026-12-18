@@ -6219,7 +6219,7 @@ function renderThroughputModal() {
     bodyEl.innerHTML = `<div style="font-size:14px;line-height:1.75">
         <div>候选节点：<b>${c.count}</b> 个${c.skipped ? `，其中 <b>${c.skipped}</b> 个已通过（7 天内）将跳过` : ''}</div>
         <div>本次实际测试：<b style="color:var(--accent)">${c.toTest}</b> 个节点</div>
-        <div style="margin-top:8px">流程：<b>4MB 初筛</b>（默认超时 15 秒）→ 通过者再测一次 <b>10MB</b>（默认 30 秒）；全程串行，超时/中断直接淘汰。</div>
+        <div style="margin-top:8px">流程：<b>4MB 初筛</b>（默认 10 秒）→ 通过者再测一次 <b>10MB</b>（默认 15 秒）；全程串行，超时/中断直接淘汰。</div>
         <div style="margin-top:8px">流量估算：4MB 阶段最多约 <b>${est.stage4} MB</b>；如果全部通过，10MB 阶段再加约 ${c.toTest * 10} MB，最坏合计约 <b>${est.worst} MB</b>。</div>
         <div style="margin-top:8px;color:var(--warn)">如果这是免费 VPS / 流量有限的机器，请先确认剩余额度，或先缩减地区/提高延迟筛选严格度。</div>
         <div class="tp-note">测试在服务器后台运行：开始后可以关闭弹窗或切换其他页面，任务不会中断；完成后会刷新节点列表。</div>
@@ -7366,9 +7366,9 @@ function loadSettings(force = false) {
       const tpUrlEl = document.getElementById('settingThroughputTestUrl');
       if (tpUrlEl) tpUrlEl.value = d.throughput_test_url || '';
       const tp4El = document.getElementById('settingThroughput4Timeout');
-      if (tp4El) tp4El.value = String(d.throughput_4mb_timeout_ms ?? 15000);
+      if (tp4El) tp4El.value = String(d.throughput_4mb_timeout_ms ?? 10000);
       const tp10El = document.getElementById('settingThroughput10Timeout');
-      if (tp10El) tp10El.value = String(d.throughput_10mb_timeout_ms ?? 30000);
+      if (tp10El) tp10El.value = String(d.throughput_10mb_timeout_ms ?? 15000);
       if (typeof loadThroughputSummary === 'function') loadThroughputSummary().catch(() => {});
       syncSettingsSliders();
 

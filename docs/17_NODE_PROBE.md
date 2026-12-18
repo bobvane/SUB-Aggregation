@@ -256,4 +256,4 @@ probe:schema_version  ← "1"  历史记录结构代次（仅在结构真正不�
 - **输出过滤**：`generate()` 在现有国家过滤之后剔除 7 天内吞吐失败节点（锁定豁免）；`GET /api/output/status` 的 `excluded.throughput` 统计该原因。
 - **接口**：`POST /api/nodes/throughput-probe` 启动后台任务（内部按 7 天通过结果分流 skipped）；`GET /api/nodes/throughput-probe/status` 返回 `job` + `summary`（job 含 `skipped/bytes4Total/bytes10Total/current/phase/recent`）；`GET /api/nodes/throughput-probe/candidates` 返回 `count/skipped/toTest`（设置页确认弹窗估算流量）。
 - **界面（v2.55.0）**：开始前确认弹窗列出候选/跳过/本次测试数、4MB/10MB 流量估算与 VPS 流量提醒；运行中弹窗显示进度条、当前节点、阶段统计、已消耗流量、已用时和最近结果；可关闭弹窗后台运行/切换页面，完成后自动刷新节点列表。
-- **设置**：`setting:throughput_test_url`（默认 `https://proof.ovh.net/files/10Mb.dat`）、`setting:throughput_4mb_timeout_ms`（15000）、`setting:throughput_10mb_timeout_ms`（30000）。
+- **设置**：`setting:throughput_test_url`（默认 `https://proof.ovh.net/files/10Mb.dat`）、`setting:throughput_4mb_timeout_ms`（默认 10000）、`setting:throughput_10mb_timeout_ms`（默认 15000）。
