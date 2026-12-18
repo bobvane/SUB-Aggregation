@@ -416,7 +416,7 @@ describe('P0-B2：固定行高、省略与 Tooltip', () => {
   it('spacer 规则不参与数据行高度与 hover', () => {
     expect(source).toContain('#nodesTable.nd-table tbody tr.nd-spacer td { padding: 0; border: 0; }');
     expect(source).toContain('#nodesTable.nd-table tbody tr.nd-spacer:hover { background: transparent; opacity: 1; }');
-    expect(source).toContain('#nodesTable .nd-badges { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }');
+    expect(source).toContain('#nodesTable .nd-badges { flex-wrap: nowrap; overflow: visible; gap: 4px; }');
     expect(source).toContain("const statusTitleAttr = ' title=\"' + escHtml(statusTitle) + '\"';");
     expect(source).toContain('<div class="nd-badges"${statusTitleAttr}>');
   });

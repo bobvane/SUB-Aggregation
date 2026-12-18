@@ -1566,11 +1566,11 @@ tbody tr:hover { background: var(--surface2); }
 /* 列宽按内容分配（总宽 100% 不变）：协议全名（如 VLESS + Reality + WebSocket）必须完整可见；
    名称（旗标+英文简写+编号）与状态（2~3 个徽标）很窄，把宽度让给协议/地址/延迟。 */
 #nodesTable .nd-col-name { width: 10.5%; }
-#nodesTable .nd-col-proto { width: 18.5%; }
+#nodesTable .nd-col-proto { width: calc(18.5% - var(--nd-status-extra, 0px)); }
 #nodesTable .nd-col-addr { width: 16.5%; }
 #nodesTable .nd-col-tls { width: 4%; }
 #nodesTable .nd-col-lat { width: 12.5%; }
-#nodesTable .nd-col-status { width: 13%; }
+#nodesTable .nd-col-status { width: calc(13% + var(--nd-status-extra, 0px)); }
 #nodesTable .nd-col-ops { width: 25%; }
 #nodesTable.nd-table thead th {
   padding: 14px 12px; text-align: left;
@@ -1633,9 +1633,14 @@ tbody tr:hover { background: var(--surface2); }
 .nd-lat-timeout { font-size: 14px; font-weight: 500; color: var(--bad); }
 
 .nd-badges { display: flex; flex-wrap: wrap; gap: 6px; }
-/* 节点列表：状态徽标固定单行，禁止撑高数据行；超出时在单元格内横向滚动，仍可查看全部状态 */
-#nodesTable .nd-badges { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-#nodesTable .nd-badges::-webkit-scrollbar { display: none; }
+/* 节点列表：状态徽标固定单行，紧凑尺寸；列宽按最宽徽标组合由 JS 自动补偿（从协议列借空间），不裁切、不改变总宽 */
+#nodesTable .nd-badges { flex-wrap: nowrap; overflow: visible; gap: 4px; }
+#nodesTable .nd-badges .badge,
+.nd-status-measure .badge { padding: 2px 7px; gap: 4px; font-size: 10px; line-height: 18px; }
+#nodesTable .nd-badges .badge-dot,
+.nd-status-measure .badge-dot { width: 5px; height: 5px; }
+#nodesTable.nd-table tbody td.nd-st { padding-left: 8px; padding-right: 8px; }
+.nd-status-measure { position: absolute; left: -9999px; top: 0; display: flex; flex-wrap: nowrap; gap: 4px; visibility: hidden; pointer-events: none; white-space: nowrap; }
 #nodesTable .tag { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 
 .nd-ops { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -2562,6 +2567,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         </tr></thead>
         <tbody id="nodesTableBody"></tbody>
       </table></div>
+      <div class="nd-status-measure" id="nodeStatusMeasure" aria-hidden="true"></div>
       <div class="nd-empty" id="nodesEmpty" style="display:none">暂无节点数据</div>
       <!-- 自绘滚动指示块：可拖动，也可点击轨道跳转 -->
       <div class="nd-scroll-rail" id="nodesScrollRail" role="scrollbar" aria-controls="nodesScroll"
@@ -5904,9 +5910,8 @@ function syncNodeStats(view, stats, healthFilter) {
   if (count) count.textContent = `显示 ${view.length} 个节点`;
 }
 
-function nodeRowHTML(n) {
-  const tagClass = protocolTagClass(n.protocol);
-  // v2.50.0：所有协议统一由 mihomo 核心测速，状态直接来自健康快照
+function nodeStatusBits(n) {
+  // 状态徽标与 tooltip 统一在这里拼装；测量列宽和表格渲染共用同一份 HTML
   const st = String(n.healthStatus || '');
   const isDead = !!st && st !== 'alive';
   const scoreTip = n.score != null ? `得分 ${n.score}` : '尚未探测';
@@ -5926,6 +5931,48 @@ function nodeRowHTML(n) {
     n.dropped ? '已抛弃' : '',
     (n.countryExcluded && !n.locked) ? '地区未启用' : '',
   ].filter(Boolean).join(' · ');
+  return { html: `${availableBadge}${healthBadge}${suspect}${dropped}${countryExcluded}`, title: statusTitle };
+}
+
+let nodeStatusMeasureCache = new Map();
+function measureNodeStatusWidth(nodes) {
+  const measure = document.getElementById('nodeStatusMeasure');
+  if (!measure || !nodes || !nodes.length) return 0;
+  let max = 0;
+  for (const n of nodes) {
+    const bits = nodeStatusBits(n);
+    let w = nodeStatusMeasureCache.get(bits.html);
+    if (w == null) {
+      measure.innerHTML = bits.html;
+      const rect = typeof measure.getBoundingClientRect === 'function' ? measure.getBoundingClientRect() : null;
+      w = measure.scrollWidth || (rect && rect.width) || 0;
+      nodeStatusMeasureCache.set(bits.html, w);
+    }
+    if (w > max) max = w;
+  }
+  // 左右 padding 8+8，另留 2px 余量
+  return max > 0 ? Math.ceil(max) + 18 : 0;
+}
+
+function applyNodeStatusColumnWidth(nodes) {
+  const table = document.getElementById('nodesTable');
+  if (!table) return;
+  if (nodes && nodes.length) {
+    const need = measureNodeStatusWidth(nodes);
+    if (need > 0) table.dataset.statusNeed = String(need);
+  }
+  const need = Number(table.dataset.statusNeed || 0);
+  if (!need) return;
+  const tableW = table.clientWidth || 1160;
+  const base = tableW * 0.13;
+  const extra = Math.max(0, need - base);
+  table.style.setProperty('--nd-status-extra', extra.toFixed(1) + 'px');
+}
+
+function nodeRowHTML(n) {
+  const tagClass = protocolTagClass(n.protocol);
+  const bits = nodeStatusBits(n);
+  const statusTitle = bits.title;
   const nm = nodeFlagOf(n);
   const nameTitle = n.name ? ` title="${escHtml(n.name)}"` : '';
   const addrTitleText = n.server ? `${n.server}:${n.port ?? ''}` : '';
@@ -5934,7 +5981,7 @@ function nodeRowHTML(n) {
   const subLocked = n.locked ? `<div class="nd-nm-sub is-violet">${ND_ICON_LOCK_SM} 已锁定</div>` : '';
   const subExcluded = n.excluded ? `<div class="nd-nm-sub is-muted">${ND_ICON_LOGOUT_SM} 已移出配置</div>` : '';
   const fp = escHtml(n.fingerprint);
-  // P0-B2：状态徽标改为单行 + 横向滚动，完整状态放在 Tooltip（拼装值，避免模板里再嵌套 ${}）
+  // 状态徽标单行显示；列宽由 applyNodeStatusColumnWidth 按最宽组合自动补偿
   const statusTitleAttr = ' title="' + escHtml(statusTitle) + '"';
   return `<tr class="${faded.trim()}">
       <td class="nd-c1">
@@ -5950,7 +5997,7 @@ function nodeRowHTML(n) {
       <td class="nd-addr"><span class="nd-addr-text"${addrTitle}>${escHtml(n.server)}<span class="nd-port">:${escHtml(String(n.port ?? ''))}</span></span></td>
       <td>${n.tls ? `<span class="nd-tls" title="TLS 已启用">${ND_ICON_SHIELD}</span>` : '<span class="nd-tls-na">—</span>'}</td>
       <td>${latencyCell(n)}</td>
-      <td class="nd-st"><div class="nd-badges"${statusTitleAttr}>${availableBadge}${healthBadge}${suspect}${dropped}${countryExcluded}</div></td>
+      <td class="nd-st"><div class="nd-badges"${statusTitleAttr}>${bits.html}</div></td>
       <td class="nd-cn">
         <div class="nd-ops">
           <button type="button" class="btn btn-sm${n.locked ? ' btn-soft' : ''}" title="${n.locked ? '已锁定：无视健康状态，强制进配置（点击解锁）' : '未锁定：跟随系统健康状态判定进出配置（点击锁定）'}" onclick="toggleNodeLock('${fp}', ${!n.locked})">${n.locked ? ND_ICON_UNLOCK : ND_ICON_LOCK}${n.locked ? '解锁' : '锁定'}</button>
@@ -5991,6 +6038,7 @@ function renderNodesFull(restoreOpts) {
   if (empty) empty.style.display = 'none';
   const cardEl = document.querySelector('.nd-table-card');
   if (cardEl) cardEl.classList.remove('is-empty');
+  applyNodeStatusColumnWidth(view);
   tbody.innerHTML = view.map(nodeRowHTML).join('');
   bindNodeScrollbar();
   // P0-C3：全量 DOM 建立后按保存位置恢复，并夹紧到合法范围
@@ -6071,6 +6119,7 @@ function renderNodesVirtual(restoreOpts) {
   if (empty) empty.style.display = 'none';
   const cardEl = document.querySelector('.nd-table-card');
   if (cardEl) cardEl.classList.remove('is-empty');
+  applyNodeStatusColumnWidth(view);
   bindNodeScrollbar();
   renderNodeWindow(previousTop);
   syncNodeScrollMetrics();
@@ -10155,6 +10204,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 window.addEventListener('hashchange', () => {
+window.addEventListener('resize', () => applyNodeStatusColumnWidth());
   const page = window.location.hash.replace('#', '') || 'dashboard';
   if (!['dashboard','subscribe','nodes','rules','output','settings','home-lab','warp','chain-lab'].includes(page)) return;
   // switchPage() 在设置 hash 之前已经更新 currentPage；同一次导航不要重复加载。
