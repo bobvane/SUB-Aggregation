@@ -10,6 +10,7 @@ import { Subscription } from '@/models/subscription';
 import { Node } from '@/models/node';
 import { Repositories } from '@/storage/kv';
 import { KVStorage } from '@/storage/kv';
+import { logInfo, logError } from './app-logger.service';
 import {
   parseSubscriptionContent,
   applyRules,
@@ -225,6 +226,7 @@ export function createSubscriptionService(
       // 自动更新由整点 cron 触发：用 tick 时刻而不是实际完成时刻，
       // 让 1h/2h/4h 的失败退避正好落在后续整点上（避免每次都滑到再下一个整点）。
       const attemptAt = nowMs ?? Date.now();
+      logInfo('subscription', '开始拉取订阅', { id, name: existing.name });
 
       try {
         // 1. 获取内容：如果是节点链接（vless:// 等），直接当作内容解析
@@ -274,6 +276,10 @@ export function createSubscriptionService(
 
         // 11. 记录操作日志
         await opLog.logSubscriptionUpdate(existing.name, diff.added, diff.removed, diff.unchanged, diff.changed);
+        logInfo('subscription', '订阅更新成功', {
+          id, name: existing.name, nodeCount: mergedNodes.filter(n => !n.removed_at).length,
+          added: diff.added, removed: diff.removed, changed: diff.changed, unchanged: diff.unchanged,
+        });
 
         return {
           subscription: updated!,
@@ -292,6 +298,7 @@ export function createSubscriptionService(
           nextRetryAt: retryDelay ? failedAt + retryDelay : undefined,
           lastErrorAt: failedAt,
         });
+        logError('subscription', '订阅更新失败', { id, name: existing.name, retryCount, error: (err as Error).message });
         throw err;
       }
     },

@@ -19,6 +19,7 @@ import { generateYaml } from '@/generator/yaml-serializer';
 import { resolveCorePath } from '@/services/core-probe.service';
 import { invalidateSnapshotVersion } from '@/services/config-cache.service';
 import { KV_KEYS } from '@/models/config';
+import { logInfo, logWarn, logError } from './app-logger.service';
 
 export const THROUGHPUT_TEST_URL_KEY = 'throughput_test_url';
 export const THROUGHPUT_STAGE1_TIMEOUT_KEY = 'throughput_4mb_timeout_ms';
@@ -460,12 +461,22 @@ export function startThroughputJob(
     error: null,
   };
   activeThroughputJob = job;
+  logInfo('throughput', '开始吞吐筛选', { jobId: job.id, total: nodes.length, skipped: job.skipped });
 
   void (async () => {
     job.status = 'running';
     job.phase = '4mb';
     try {
       const settings = opts?.settings ?? await readThroughputSettings(storage);
+      logInfo('throughput', '吞吐筛选参数', {
+        jobId: job.id,
+        timeout4s: Math.round(settings.stage1TimeoutMs / 1000),
+        timeout10s: Math.round(settings.stage2TimeoutMs / 1000),
+        stage1Bytes: THROUGHPUT_STAGE1_BYTES,
+        stage2Bytes: THROUGHPUT_STAGE2_BYTES,
+        candidates: nodes.length,
+        skipped: job.skipped,
+      });
       const runner = testRunner ?? runThroughputProbe;
       const results = await runner(nodes, settings, (r) => {
         const nodeName = nodes.find((n) => nodeFingerprint(n) === r.fingerprint)?.name || r.nodeId;
@@ -496,6 +507,23 @@ export function startThroughputJob(
         if (job.recent.length > 30) job.recent.length = 30;
         job.current = nodeName;
         job.completed += 1;
+        logInfo('throughput', '节点吞吐结果', {
+          jobId: job.id,
+          node: nodeName,
+          fp: r.fingerprint,
+          ok: r.ok,
+          passed4: r.passed4,
+          passed10: r.passed10,
+          mbps: r.mbps,
+          bytes4: r.stage4.bytes,
+          ms4: r.stage4.totalMs,
+          ttfb4: r.stage4.ttfbMs,
+          err4: r.stage4.error,
+          bytes10: r.stage10?.bytes ?? null,
+          ms10: r.stage10?.totalMs ?? null,
+          ttfb10: r.stage10?.ttfbMs ?? null,
+          err10: r.stage10?.error ?? null,
+        });
       }, (p) => {
         job.current = p.name;
         job.currentIndex = p.index;
@@ -504,9 +532,11 @@ export function startThroughputJob(
       job.phase = 'done';
 
       if (nodes.length > 0 && job.passed4 === 0) {
+        logWarn('throughput', '全部候选 4MB 失败，中止且不写淘汰结果', { jobId: job.id, total: nodes.length });
         throw new Error('所有候选节点 4MB 测试均失败，已中止筛选，未写入淘汰结果');
       }
       if (job.passed4 > 0 && job.passed10 === 0) {
+        logWarn('throughput', '4MB 有通过但 10MB 全失败，中止且不写淘汰结果', { jobId: job.id, passed4: job.passed4 });
         throw new Error('4MB 通过但 10MB 全部失败，已中止筛选，未写入淘汰结果');
       }
 
@@ -529,9 +559,23 @@ export function startThroughputJob(
       await storage.put('throughput:summary', JSON.stringify(summary));
       try { await invalidateSnapshotVersion(storage as never); } catch { /* ignore */ }
       job.status = 'done';
+      logInfo('throughput', '吞吐筛选完成', {
+        jobId: job.id,
+        total: summary.total,
+        skipped: summary.skipped,
+        passed4: summary.passed4,
+        failed4: summary.failed4,
+        passed10: summary.passed10,
+        failed10: summary.failed10,
+        bytesTotal: summary.bytesTotal,
+        bytes4: job.bytes4Total,
+        bytes10: job.bytes10Total,
+        durationMs: (job.finishedAt ?? Date.now()) - job.startedAt,
+      });
     } catch (e) {
       job.status = 'error';
       job.error = (e as Error).message;
+      logError('throughput', '吞吐筛选中止/失败', { jobId: job.id, error: job.error, completed: job.completed, total: job.total });
     } finally {
       job.finishedAt = Date.now();
       job.current = null;

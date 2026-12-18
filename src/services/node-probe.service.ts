@@ -22,6 +22,7 @@
  * 延迟取 TLS RTT（有）否则 TCP RTT。
  */
 
+import { logInfo, logWarn, logError } from './app-logger.service';
 import { createHash } from 'node:crypto';
 import { KV_KEYS } from '@/models/config';
 import { Node, NodeProtocol, nodeFingerprint as canonicalNodeFingerprint } from '@/models/node';
@@ -598,6 +599,7 @@ export function startProbeJob(
     error: null,
   };
   activeProbeJob = job;
+  logInfo('probe', '开始连通性测速任务', { jobId: job.id, nodes: nodes.length });
   void enqueueProbeTask(async () => {
     job.status = 'running';
     job.runStartedAt = Date.now();
@@ -611,9 +613,11 @@ export function startProbeJob(
       job.stats = res.stats;
       job.completed = res.stats.total;
       job.status = 'done';
+      logInfo('probe', '连通性测速任务完成', { jobId: job.id, ...res.stats });
     } catch (e) {
       job.status = 'error';
       job.error = (e as Error).message;
+      logError('probe', '连通性测速任务失败', { jobId: job.id, error: (e as Error).message });
     } finally {
       job.finishedAt = Date.now();
     }
@@ -790,6 +794,7 @@ async function doProbeAllNodes(
     results.push(...core.outcomes.map(mapCoreOutcome));
     if (!core.coreOk && core.error) {
       console.warn(`[Probe] 核心测速未完全成功: ${core.error}`);
+      logWarn('probe', '核心测速未完全成功', { error: core.error, tested: testNodes.length });
     }
   }
 
@@ -889,6 +894,24 @@ async function doProbeAllNodes(
   const unknown = results.filter(r => r.status === 'unknown').length;
   const mss = [...machineStatus.values()];
   const latencies = results.map(r => nodeLatencyMs(r)).filter((v): v is number => v !== null);
+  const nameByFp = new Map(nodes.map((n) => [nodeFingerprint(n), n.name]));
+  const failedSample = results
+    .filter((r) => r.status !== 'alive')
+    .slice(0, 20)
+    .map((r) => ({ node: nameByFp.get(r.fingerprint) || r.fingerprint, status: r.status, error: r.error }));
+  logInfo('probe', '连通性探测完成', {
+    windowHours: win,
+    full,
+    selected: testNodes.length,
+    total: results.length,
+    alive,
+    dead,
+    unknown,
+    suspect: mss.filter(s => s === 'suspect').length,
+    disabled: mss.filter(s => s === 'disabled').length,
+    avgLatency: latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : null,
+    failedSample,
+  });
 
   // v2.36.3: 测活完成统一落操作日志（手动/订阅刷新/自动更新 4 个入口共用此处，一处全覆盖）
   try {

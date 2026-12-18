@@ -61,3 +61,10 @@ npm start
 GitHub Actions 工作流位于 `.github/workflows/`。镜像版本取自 `package.json`，并应与 `src/meta.ts`、`package-lock.json` 一致。发布前备份生产数据，先拉取目标镜像并检查容器健康状态，再确认订阅与配置输出正常。
 
 不要把 NAS 地址、代理地址、真实订阅 URL、密码或 token 提交到仓库；个人部署值留在未跟踪的 `.env` 中。
+
+
+## 运行日志（v2.55.3）
+
+- 日志文件默认写在数据库同目录：容器内 `/data/app.log`（NAS 部署对应 `./data/app.log`，通常为 `/vol1/1000/Docker/SUB-Aggregation/data/app.log`）；可用环境变量 `LOG_FILE` 指定其他路径。
+- 超过 5MB 自动轮转为 `app.log.1`（只保留一份旧日志，再次轮转覆盖旧备份），总占用约 10MB。
+- 记录订阅拉取/更新、连通性测速、吞吐筛选（含每个节点 4MB/10MB 结果）、输出配置生成、服务启动/退出与定时任务；URL/token/password/uuid/secret 会脱敏。

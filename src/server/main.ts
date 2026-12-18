@@ -10,9 +10,13 @@ import type { ExecutionContext } from 'hono';
 import type { Env } from '@/app';
 import { getApp, handleHtml, runScheduled } from '@/app';
 import { SqliteAdapter } from '@/storage/sqlite';
+import { configureAppLogger, logInfo, logError } from '@/services/app-logger.service';
+import { dirname, join } from 'node:path';
 
 const PORT = Number(process.env.PORT ?? 20130);
 const DB_PATH = process.env.DB_PATH ?? '/data/app.db';
+const LOG_PATH = process.env.LOG_FILE ?? join(dirname(DB_PATH), 'app.log');
+configureAppLogger({ filePath: LOG_PATH, maxBytes: 5 * 1024 * 1024 });
 
 const env: Env = {
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
@@ -46,7 +50,10 @@ serve(
     },
   },
   // eslint-disable-next-line no-console -- 启动日志是运维唯一可见的确认信号
-  (info) => console.log(`[server] 已启动 http://0.0.0.0:${info.port}（db=${DB_PATH}）`)
+  (info) => {
+    console.log(`[server] 已启动 http://0.0.0.0:${info.port}（db=${DB_PATH} log=${LOG_PATH}）`);
+    logInfo('server', '服务启动', { port: info.port, dbPath: DB_PATH, logPath: LOG_PATH, maxLogBytes: 5 * 1024 * 1024 });
+  }
 );
 
 // ============ 定时任务 ============
@@ -73,14 +80,17 @@ setInterval(() => {
   lastTick = key;
   for (const cron of CRONS) {
     if (!matches(cron, now)) continue;
-    void runScheduled(cron, now.getTime(), kv, env).catch((e) =>
-      console.error(`[cron ${cron}] ${(e as Error).message}`)
-    );
+    logInfo('cron', '触发定时任务', { cron });
+    void runScheduled(cron, now.getTime(), kv, env).catch((e) => {
+      console.error(`[cron ${cron}] ${(e as Error).message}`);
+      logError('cron', '定时任务失败', { cron, error: (e as Error).message });
+    });
   }
 }, 30_000);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
+    logInfo('server', '收到退出信号，关闭服务', { signal });
     kv.close();
     process.exit(0);
   });

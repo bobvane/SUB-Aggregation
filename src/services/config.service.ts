@@ -21,6 +21,7 @@ import { KVStorage } from '@/storage/kv';
 import { COUNTRIES, countryFlag, countryDisplayName } from '@/data/country-codes';
 import { getAllNodeHealth, nodeLatencyMs, type NodeHealthLatest } from './node-probe.service';
 import { getFreshThroughputState } from './throughput-probe.service';
+import { logInfo } from './app-logger.service';
 import type { FetchFn } from '@/engine/http-client';
 
 /** 协议 → 配置显示名（与前端 displayProtocol 一致） */
@@ -708,6 +709,15 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
         if (lockedSet.has(fp)) return true;
         if (!throughputState.active) return true;
         return throughputState.passed.has(fp);
+      });
+      logInfo('output', '生成输出配置', {
+        format,
+        countryNodes: countryNodes.length,
+        outputNodes: outputNodes.length,
+        locked: lockedSet.size,
+        throughputActive: throughputState.active,
+        throughputPassed: throughputState.passed.size,
+        throughputFailed: throughputState.failed.size,
       });
 
       let content = '';
