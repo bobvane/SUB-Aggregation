@@ -54,11 +54,11 @@ import {
   DEFAULT_CORE_TEST_URLS,
 } from '@/services/core-probe.service';
 import {
+  getFreshThroughputState,
   THROUGHPUT_TEST_URL_KEY,
   THROUGHPUT_STAGE1_TIMEOUT_KEY,
   THROUGHPUT_STAGE2_TIMEOUT_KEY,
   getAllNodeThroughput,
-  getFreshThroughputState,
   getStoredThroughputSummary,
   getThroughputJob,
   getFreshThroughputPassedFingerprints,
@@ -66,6 +66,18 @@ import {
   readThroughputSettings,
 } from '@/services/throughput-probe.service';
 import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/core-upgrade.service';
+import { logWarn } from '@/services/app-logger.service';
+import {
+  SYNC_PEER_URL_KEY,
+  SYNC_TOKEN_KEY,
+  SYNC_AUTO_PUSH_KEY,
+  readSyncSettings,
+  generateSyncToken,
+  verifySyncToken,
+  mergeSyncPayload,
+  pushSyncResults,
+  SYNC_MAX_PAYLOAD_BYTES,
+} from '@/services/sync.service';
 import {
   CHAIN_LAB_LAST_CONFIG_KEY,
   CHAIN_LAB_LAST_ENTRY_KEY,
@@ -348,13 +360,28 @@ export function createApp(deps: AppDeps): Hono {
     }));
     const dropThreshold = await readDropLatencyMs(repos);
     const dropped = new Set(droppedFingerprintsFromHealth(healthList, dropThreshold));
-    let alive = 0, dead = 0, lastProbe = 0;
-    unique.forEach(n => {
-      const h = healthByFp.get(nodeFingerprint(n));
-      if (!h) return;
-      if (h.status === 'alive') alive++; else dead++;
-      if (h.timestamp > lastProbe) lastProbe = h.timestamp;
-    });
+    const disabledSet = new Set(disabled);
+    const lockedSet = new Set(await config.getLockedNodes());
+    const outputCountries = new Set(await config.getOutputCountries());
+    const throughputState = await getFreshThroughputState(storage);
+    const namedUnique = await config.autoNamed(unique);
+    let alive = 0, dead = 0, lastProbe = 0, available = 0;
+    for (const n of namedUnique) {
+      const fp = nodeFingerprint(n);
+      const h = healthByFp.get(fp);
+      if (h) {
+        if (h.status === 'alive') alive++; else dead++;
+        if (h.timestamp > lastProbe) lastProbe = h.timestamp;
+      }
+      if (lockedSet.has(fp)) {
+        available++;
+      } else if (!disabledSet.has(fp) && !dropped.has(fp)) {
+        const country = n.protocol === 'masque' ? '' : (n.metadata?.country || '').toUpperCase();
+        const countryOk = outputCountries.size === 0 || (!!country && outputCountries.has(country));
+        const throughputOk = !throughputState.active || throughputState.passed.has(fp);
+        if (countryOk && throughputOk) available++;
+      }
+    }
     // 按协议统计：口径与「节点总数」一致（全部订阅）
     const protoCount: Record<string, number> = {};
     activeAll.forEach(n => { const p = n.protocol || 'unknown'; protoCount[p] = (protoCount[p] || 0) + 1; });
@@ -368,7 +395,7 @@ export function createApp(deps: AppDeps): Hono {
       uniqueNodes: unique.length,
       enabledNodes: enabledNodes.length,
       disabledNodes: disabled.length,
-      alive, dead,
+      alive, dead, available,
       droppedNodes: unique.filter(n => dropped.has(nodeFingerprint(n))).length,
       lastProbe: lastProbe || null,
       protoCount,
@@ -1843,6 +1870,13 @@ export function createApp(deps: AppDeps): Hono {
     const coreDropRaw = await repos.settings.get(CORE_DROP_LATENCY_KEY);
     const coreTestUrlsRaw = await repos.settings.get(CORE_TEST_URLS_KEY);
     const throughputSettings = await readThroughputSettings(repos.settings);
+    const syncSettings = await readSyncSettings(repos.settings);
+    const syncLastPushRaw = await repos.settings.get('sync:last_push');
+    const syncLastReceiveRaw = await repos.settings.get('sync:last_receive');
+    let syncLastPush: unknown = null;
+    let syncLastReceive: unknown = null;
+    try { syncLastPush = syncLastPushRaw ? JSON.parse(syncLastPushRaw) : null; } catch { syncLastPush = null; }
+    try { syncLastReceive = syncLastReceiveRaw ? JSON.parse(syncLastReceiveRaw) : null; } catch { syncLastReceive = null; }
     let coreTestUrls: string[] = DEFAULT_CORE_TEST_URLS;
     if (coreTestUrlsRaw) {
       try {
@@ -1874,6 +1908,11 @@ export function createApp(deps: AppDeps): Hono {
         throughput_test_url: throughputSettings.url,
         throughput_4mb_timeout_ms: throughputSettings.stage1TimeoutMs,
         throughput_10mb_timeout_ms: throughputSettings.stage2TimeoutMs,
+        sync_peer_url: syncSettings.peerUrl,
+        sync_token: syncSettings.token,
+        sync_auto_push: syncSettings.autoPush,
+        sync_last_push: syncLastPush,
+        sync_last_receive: syncLastReceive,
         // legacy alias（旧前端/旧客户端兼容）
         node_drop_latency_ms: coreDropRaw !== null ? parseInt(coreDropRaw, 10) : DEFAULT_CORE_DROP_LATENCY_MS,
         // 只回显用户真正保存过的值（脱敏）；未保存 = 空串，前端据此显示「未配置」
@@ -1913,6 +1952,9 @@ export function createApp(deps: AppDeps): Hono {
       throughput_test_url?: unknown;
       throughput_4mb_timeout_ms?: unknown;
       throughput_10mb_timeout_ms?: unknown;
+      sync_peer_url?: unknown;
+      sync_token?: unknown;
+      sync_auto_push?: unknown;
       proxy_url?: unknown;
       proxy_targets?: unknown;
       proxy_bypass?: unknown;
@@ -2032,6 +2074,21 @@ export function createApp(deps: AppDeps): Hono {
         return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '10MB 超时须为 3000-180000 的整数（毫秒）' } }, 400);
       }
       await repos.settings.set(THROUGHPUT_STAGE2_TIMEOUT_KEY, String(v));
+    }
+    if (body.sync_peer_url !== undefined) {
+      if (typeof body.sync_peer_url !== 'string' || /\s/.test(body.sync_peer_url.trim()) || body.sync_peer_url.trim().length > 300) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '推送地址格式不对（域名或 IP，不能含空格）' } }, 400);
+      }
+      await repos.settings.set(SYNC_PEER_URL_KEY, body.sync_peer_url.trim());
+    }
+    if (body.sync_token !== undefined) {
+      if (typeof body.sync_token !== 'string' || body.sync_token.trim().length > 200) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '配对哈希格式不对' } }, 400);
+      }
+      await repos.settings.set(SYNC_TOKEN_KEY, body.sync_token.trim());
+    }
+    if (body.sync_auto_push !== undefined) {
+      await repos.settings.set(SYNC_AUTO_PUSH_KEY, body.sync_auto_push ? '1' : '0');
     }
 
     // ============ 网络代理（v2.46.0：地址 + 5 项目标策略 + bypass） ============
@@ -2211,6 +2268,44 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/nodes/probe/status', requireAuth(auth), async (c) => {
     const { getProbeJob } = await import('@/services/node-probe.service');
     return c.json({ success: true, data: { job: getProbeJob() } });
+  });
+
+  // ============ v2.55.4 实例同步（推送 VPS / 接收结果） ============
+  app.post('/api/sync/ingest', async (c) => {
+    const stored = (await repos.settings.get(SYNC_TOKEN_KEY) || '').trim();
+    if (!stored) {
+      return c.json({ success: false, error: { code: 'SYNC_DISABLED', message: '未配置配对哈希，已禁用同步' } }, 403);
+    }
+    const token = c.req.header('x-sync-token') || '';
+    if (!verifySyncToken(token, stored)) {
+      logWarn('sync', '拒绝同步请求：配对哈希不匹配');
+      return c.json({ success: false, error: { code: 'SYNC_UNAUTHORIZED', message: '配对哈希不匹配' } }, 401);
+    }
+    const raw = await c.req.text();
+    if (Buffer.byteLength(raw, 'utf8') > SYNC_MAX_PAYLOAD_BYTES) {
+      return c.json({ success: false, error: { code: 'SYNC_TOO_LARGE', message: '同步数据过大' } }, 413);
+    }
+    try {
+      const payload = JSON.parse(raw);
+      const result = await mergeSyncPayload(storage, payload);
+      return c.json({ success: true, data: result });
+    } catch (e) {
+      logWarn('sync', '同步数据解析/合并失败', { error: (e as Error).message });
+      return c.json({ success: false, error: { code: 'SYNC_INVALID', message: (e as Error).message } }, 400);
+    }
+  });
+
+  app.post('/api/sync/token', requireAuth(auth), async (c) => {
+    return c.json({ success: true, data: { token: generateSyncToken() } });
+  });
+
+  app.post('/api/sync/push', requireAuth(auth), async (c) => {
+    try {
+      const result = await pushSyncResults(storage);
+      return c.json({ success: true, data: result });
+    } catch (e) {
+      return c.json({ success: false, error: { code: 'SYNC_PUSH_FAILED', message: (e as Error).message } }, 502);
+    }
   });
 
   // v2.55：吞吐筛选后台任务（4MB -> 10MB 串行，只测当前候选节点）

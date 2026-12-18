@@ -68,3 +68,13 @@ GitHub Actions 工作流位于 `.github/workflows/`。镜像版本取自 `packag
 - 日志文件默认写在数据库同目录：容器内 `/data/app.log`（NAS 部署对应 `./data/app.log`，通常为 `/vol1/1000/Docker/SUB-Aggregation/data/app.log`）；可用环境变量 `LOG_FILE` 指定其他路径。
 - 超过 5MB 自动轮转为 `app.log.1`（只保留一份旧日志，再次轮转覆盖旧备份），总占用约 10MB。
 - 记录订阅拉取/更新、连通性测速、吞吐筛选（含每个节点 4MB/10MB 结果）、输出配置生成、服务启动/退出与定时任务；URL/token/password/uuid/secret 会脱敏。
+
+
+## 实例间测试结果同步（v2.55.4）
+
+- 设置 → 吞吐测试 → 「推送 VPS（测试结果同步）」：
+  - 接收方：填写配对哈希并保存即可接收（无需填地址）。
+  - 推送方：填写 VPS 域名/IP（如 `vps.example.com`，无端口默认 HTTPS 443；也可 `vps.example.com:8443` / `http://1.2.3.4:20130`）+ 同一个配对哈希，保存后测速/吞吐完成自动推送，也可「立即推送」。
+- 接收接口：`POST https://<vps>/api/sync/ingest`，请求头 `X-Sync-Token: <配对哈希>`；VPS 反向代理需把该路径转发到项目容器；未配置哈希时接口返回 403。
+- 同步只传节点 fingerprint、连接参数哈希、健康/吞吐测试结果（不传订阅链接/密码/uuid）；按节点连接参数哈希校验，只接受时间戳更新的结果。
+- 只有推送方（家庭 NAS）需要执行吞吐筛选；VPS 不需要执行，也不应点击吞吐筛选（页面已有红色流量警示）。

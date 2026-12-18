@@ -218,6 +218,11 @@ tbody tr:hover { background: var(--accent-soft); }
 .sub-error-detail { margin-top: 4px; max-width: 260px; color: var(--red); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .status-disabled { color: var(--text2); }
 
+
+/* 吞吐测试页红色流量警示 */
+.st-alert-danger { color: var(--bad); background: rgba(225,29,72,.08); border: 1px solid rgba(225,29,72,.28); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.65; }
+.st-alert-danger b { color: var(--bad); }
+.st-alert-danger ul { margin: 6px 0 0; padding-left: 18px; }
 /* v2.55：吞吐筛选进度弹窗 */
 .tp-progress { height: 8px; border-radius: 999px; background: var(--surface2); overflow: hidden; margin: 14px 0; }
 .tp-progress > div { height: 100%; border-radius: 999px; background: var(--accent); transition: width .3s ease; }
@@ -892,7 +897,7 @@ tbody tr:hover { background: var(--surface2); }
 .card-sub-2 { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
 .c-accent { color: var(--accent); }
 
-.dash-hero { display: grid; gap: 18px; grid-template-columns: 1fr; margin-bottom: 18px; }
+.dash-hero { display: grid; gap: 14px; grid-template-columns: 1fr; margin-bottom: 14px; }
 @media (min-width: 1024px) { .dash-hero { grid-template-columns: 1fr 2fr; } }
 .dash-hero .card { margin-bottom: 0; }
 
@@ -902,19 +907,19 @@ tbody tr:hover { background: var(--surface2); }
   content: ""; position: absolute; top: -64px; right: -64px; width: 190px; height: 190px;
   border-radius: 50%; background: var(--accent); opacity: .16; filter: blur(48px); pointer-events: none;
 }
-.health-body { display: flex; align-items: center; gap: 22px; }
+.health-body { display: flex; align-items: center; gap: 18px; }
 .ring-wrap { position: relative; width: 132px; height: 132px; flex: none; }
 .ring-svg { width: 132px; height: 132px; display: block; }
 .ring-center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
 .ring-pct { font-size: 30px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1; color: var(--fg); }
 .ring-pct small { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 1px; }
 .ring-cap { margin-top: 5px; font-size: 10px; color: var(--muted); }
-.health-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; font-size: 13px; min-width: 0; flex: 1; }
+.health-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; min-width: 0; flex: 1; }
 .health-legend li { display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .health-legend li i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .health-legend li span { white-space: nowrap; }
 .health-legend li b { margin-left: auto; color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 650; }
-.health-foot { display: flex; align-items: center; gap: 7px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.health-foot { display: flex; align-items: center; gap: 7px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .health-foot span { color: var(--fg); font-weight: 500; }
 
 /* 需要关注 */
@@ -998,16 +1003,17 @@ tbody tr:hover { background: var(--surface2); }
 }
 
 /* 统计卡 */
-.dash-stats { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: 18px; }
-@media (min-width: 1024px) { .dash-stats { grid-template-columns: repeat(4, minmax(0,1fr)); } }
-.stat-card { position: relative; overflow: hidden; margin: 0; padding: 16px 16px 0; }
+.dash-stats { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: 14px; }
+@media (min-width: 720px) { .dash-stats { grid-template-columns: repeat(3, minmax(0,1fr)); } }
+@media (min-width: 1024px) { .dash-stats { grid-template-columns: repeat(5, minmax(0,1fr)); } }
+.stat-card { position: relative; overflow: hidden; margin: 0; padding: 12px 12px 0; }
 .stat-top { display: flex; align-items: center; justify-content: space-between; }
 .stat-label { font-size: 12px; color: var(--muted); }
-.stat-ico { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; }
-.stat-num { margin-top: 10px; font-size: 27px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--fg); }
-.stat-sub { margin-top: 3px; font-size: 11px; color: var(--muted); }
-.stat-spark { margin: 10px -16px 0; height: 38px; }
-.stat-spark svg { display: block; width: 100%; height: 38px; }
+.stat-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; }
+.stat-num { margin-top: 6px; font-size: 24px; font-weight: 700; letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; color: var(--fg); }
+.stat-sub { margin-top: 2px; font-size: 11px; color: var(--muted); line-height: 1.35; }
+.stat-spark { margin: 6px -12px 0; height: 26px; }
+.stat-spark svg { display: block; width: 100%; height: 26px; }
 
 /* 图表 */
 .dash-charts { display: grid; gap: 18px; grid-template-columns: 1fr; margin-bottom: 18px; }
@@ -2362,7 +2368,8 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div class="health-body">
           <div class="ring-wrap" id="ringWrap"></div>
           <ul class="health-legend">
-            <li><i style="background:var(--ok);box-shadow:0 0 10px var(--ok)"></i><span>存活</span><b id="healthAlive">-</b></li>
+            <li><i style="background:var(--ok);box-shadow:0 0 10px var(--ok)"></i><span>可用</span><b id="healthAvailable">-</b></li>
+            <li><i style="background:var(--warn);box-shadow:0 0 10px var(--warn)"></i><span>存活</span><b id="healthAlive">-</b></li>
             <li><i style="background:var(--accent);box-shadow:0 0 10px var(--accent)"></i><span>UDP 未探测</span><b id="healthUnprobed">-</b></li>
             <li><i style="background:var(--bad);box-shadow:0 0 10px var(--bad)"></i><span>不通</span><b id="healthDead">-</b></li>
           </ul>
@@ -3089,6 +3096,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <div class="st-tabs-wrap">
       <div class="segmented st-tabs" id="settingsTabs">
         <button type="button" data-tab="general" class="active"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg><span>常规</span></button>
+        <button type="button" data-tab="throughput"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>吞吐测试</span></button>
         <button type="button" data-tab="proxy"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><span>网络代理</span></button>
         <button type="button" data-tab="account"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="4"/><path d="M10 15H6a4 4 0 0 0-4 4v2"/><circle cx="18" cy="18" r="3"/><path d="m19.5 14.5.4.9"/><path d="m19.5 21.5.4-.9"/></svg><span>账号安全</span></button>
       </div>
@@ -3174,8 +3182,25 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
               <textarea class="st-input" id="settingCoreTestUrls" rows="3" style="width:100%;min-height:76px;resize:vertical;font-family:var(--font-mono);font-size:12px" placeholder="https://www.gstatic.com/generate_204"></textarea>
               <p class="st-hint">按顺序 fallback；全部失败才判节点不通。默认 gstatic / cloudflare / apple。</p>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ 吞吐测试 ============ -->
+      <div class="st-pane" id="stPane-throughput" hidden>
+        <div class="st-stack">
+          <div class="card st-section">
+            <div class="st-sec-head">
+              <span class="st-sec-ico"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></span>
+              <div><h3>吞吐测试</h3><p>4MB 初筛 → 10MB 复核（串行）；只测筛选后的候选节点</p></div>
+            </div>
+            <div class="st-stack">
+              <div class="st-alert-danger">
+                <b>⚠ 注意：吞吐筛选会消耗大量流量，请勿在流量有限的 VPS 上随意运行。</b>
+                <div>流程：先对候选节点逐个测 4MB，通过后再测 10MB；全程串行。流量估算见下方候选数，4MB 阶段最多约「候选数 × 4 MB」，10MB 阶段按通过数另计。</div>
+              </div>
             <div class="st-field">
-              <label class="st-label" for="settingThroughputTestUrl">吞吐筛选（4MB → 10MB，串行）</label>
+              <label class="st-label" for="settingThroughputTestUrl">吞吐测试（4MB → 10MB）</label>
               <input class="st-input st-input-mono" id="settingThroughputTestUrl" placeholder="https://proof.ovh.net/files/10Mb.dat" autocomplete="off">
               <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
                 <label class="st-label" for="settingThroughput4Timeout" style="margin:0">4MB 超时（ms）
@@ -3195,7 +3220,40 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             </div>
           </div>
         </div>
-      </div>
+
+          <div class="card st-section">
+            <div class="st-sec-head">
+              <span class="st-sec-ico"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/><path d="m12 4 8 8-8 8"/><path d="M4 4v16"/></svg></span>
+              <div><h3>推送 VPS（测试结果同步）</h3><p>本机测完把结果推给另一台实例；接收方只填配对哈希即可</p></div>
+            </div>
+            <div class="st-stack">
+              <div class="st-field">
+                <label class="st-label" for="settingSyncPeerUrl">VPS 地址（域名或 IP，端口可留空）</label>
+                <input class="st-input st-input-mono" id="settingSyncPeerUrl" placeholder="vps.example.com 或 1.2.3.4:20130" autocomplete="off">
+                <p class="st-hint">例如 <code>vps.example.com</code>（默认 HTTPS 443）、<code>vps.example.com:8443</code> 或 <code>http://1.2.3.4:20130</code>。只接收时不需要填写地址。</p>
+              </div>
+              <div class="st-field">
+                <label class="st-label" for="settingSyncToken">配对哈希</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                  <input class="st-input st-input-mono" id="settingSyncToken" placeholder="双方填写同一个哈希" autocomplete="off" style="flex:1 1 240px">
+                  <button type="button" class="btn btn-sm" onclick="generateSyncHash()">生成哈希</button>
+                  <button type="button" class="btn btn-sm" onclick="copySyncHash()">复制</button>
+                </div>
+                <p class="st-hint">把生成的哈希复制到另一台实例的这里；接收方保存后即可接收，推送方还需要填写上面的 VPS 地址。</p>
+              </div>
+              <div class="st-field">
+                <label class="st-check-row" style="padding-top:0;gap:8px"><input type="checkbox" id="settingSyncAutoPush" checked> 测速/吞吐完成后自动推送到 VPS</label>
+              </div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+                <button type="button" class="btn btn-sm" onclick="pushSyncNow()" id="btnSyncPush">立即推送</button>
+                <span class="st-hint" id="syncStatus"></span>
+              </div>
+              <p class="st-hint" id="syncSummary"></p>
+              <div><button class="btn btn-primary st-save-btn" onclick="saveSettings()"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg><span>保存</span></button></div>
+            </div>
+          </div>
+        </div>
+      
 
       <!-- ============ 网络代理 ============ -->
       <div class="st-pane" id="stPane-proxy" hidden>
@@ -4828,21 +4886,28 @@ function renderDashboard(d, nodes) {
   const total = d.uniqueNodes ?? d.nodes ?? 0;
   const alive = d.alive ?? 0;
   const dead = d.dead ?? 0;
+  const available = d.available ?? 0;
   const dropped = d.droppedNodes ?? 0;
   const unprobed = Math.max(total - alive - dead, 0);
-  const pct = total ? Math.round(((total - dead) / total) * 100) : 0;
+  const pct = total ? Math.round((available / total) * 100) : 0;
 
   /* —— 健康度圆环 —— */
   const rw = document.getElementById('ringWrap');
   if (rw) {
+    // 可用绿色；存活但不可用黄色；UDP未探测紫色；不通红色（重叠部分按可用优先扣除）
+    const aliveOnly = Math.max(alive - available, 0);
+    const extraAvail = Math.max(available - alive, 0);
+    const deadOnly = Math.max(dead - extraAvail, 0);
     rw.innerHTML = ringSVG([
-      { value: alive, color: 'var(--ok)' },
+      { value: available, color: 'var(--ok)' },
+      { value: aliveOnly, color: 'var(--warn)' },
       { value: unprobed, color: 'var(--accent)' },
-      { value: dead, color: 'var(--bad)' },
+      { value: deadOnly, color: 'var(--bad)' },
     ], pct);
     countUpTo(document.getElementById('ringPct'), pct);
   }
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  setTxt('healthAvailable', available);
   setTxt('healthAlive', alive);
   setTxt('healthUnprobed', unprobed);
   setTxt('healthDead', dead);
@@ -4880,8 +4945,9 @@ function renderDashboard(d, nodes) {
   const icoAlert = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5"/><path d="M12 17.5h.01"/></svg>';
   const stats = [
     { label: '订阅数量', value: subsCount, sub: enabledSubs + ' 启用 · ' + Math.max(subsCount - enabledSubs, 0) + ' 禁用', color: 'var(--accent)', icon: icoLayers },
-    { label: '节点总数', value: total, sub: '实际输出 ' + Math.max(total - dropped, 0) + ' 个', color: 'var(--accent2)', icon: icoServer },
-    { label: '存活', value: alive, sub: unprobed + ' 个 UDP 未探测', color: 'var(--ok)', icon: icoCheck },
+    { label: '节点总数', value: total, sub: '去重合并 ' + (d.duplicates ?? 0) + ' 个', color: 'var(--accent2)', icon: icoServer },
+    { label: '可用', value: available, sub: '最终进入配置', color: 'var(--ok)', icon: icoCheck },
+    { label: '存活', value: alive, sub: unprobed + ' 个 UDP 未探测', color: 'var(--warn)', icon: icoCheck },
     { label: '不通', value: dead, sub: 'TCP/TLS 握手失败', color: 'var(--bad)', icon: icoAlert },
   ];
   const statsBox = document.getElementById('dashStats');
@@ -6452,6 +6518,89 @@ async function confirmThroughputStart() {
   }
 }
 
+// ===== 推送 VPS / 结果同步 =====
+function _syncTime(ts) {
+  if (!ts) return '—';
+  try { return new Date(ts).toLocaleString('zh-CN', { hour12: false }); } catch { return '—'; }
+}
+function renderSyncSettingsStatus(d) {
+  const st = document.getElementById('syncStatus');
+  const sum = document.getElementById('syncSummary');
+  if (!d) return;
+  const token = String(d.sync_token || '').trim();
+  const url = String(d.sync_peer_url || '').trim();
+  if (st) {
+    if (!token) st.textContent = '同步未启用：填写配对哈希并保存后即可接收/推送';
+    else if (!url) st.textContent = '已配置配对哈希（可接收推送）；未填写 VPS 地址，暂不推送';
+    else st.textContent = '已配置：可接收推送，测速/吞吐完成后自动推送（也可手动立即推送）';
+  }
+  if (sum) {
+    const parts = [];
+    if (d.sync_last_push) {
+      const p = d.sync_last_push;
+      parts.push(p.ok
+        ? \`上次推送 \${_syncTime(p.timestamp)}：成功（健康 \${p.sentHealth ?? 0} / 吞吐 \${p.sentThroughput ?? 0}，\${p.durationMs ?? 0}ms）\`
+        : \`上次推送 \${_syncTime(p.timestamp)}：失败 \${p.error || ''}\`);
+    }
+    if (d.sync_last_receive) {
+      const r = d.sync_last_receive;
+      parts.push(\`上次接收 \${_syncTime(r.timestamp)}：健康 \${r.healthAccepted ?? 0}、吞吐 \${r.throughputAccepted ?? 0}（过期 \${Number(r.healthStale || 0) + Number(r.throughputStale || 0)} / 节点不匹配 \${Number(r.healthUnknown || 0) + Number(r.throughputUnknown || 0) + Number(r.healthHashMismatch || 0) + Number(r.throughputHashMismatch || 0)}）\`);
+    }
+    sum.textContent = parts.join(' · ') || '暂无同步记录';
+  }
+}
+async function loadSyncStatus() {
+  try {
+    const res = await api('/settings', { timeout: 15000 });
+    renderSyncSettingsStatus((res && res.data) || {});
+  } catch { /* ignore */ }
+}
+async function generateSyncHash() {
+  try {
+    const res = await api('/sync/token', { method: 'POST', timeout: 15000 });
+    const token = (res && res.data && res.data.token) || '';
+    if (!token) throw new Error('生成失败');
+    const el = document.getElementById('settingSyncToken');
+    if (el) el.value = token;
+    toast('已生成配对哈希，复制后填到另一台实例并保存');
+  } catch (e) {
+    toast('生成哈希失败：' + ((e && e.message) || '未知错误'), 'error');
+  }
+}
+async function copySyncHash() {
+  const el = document.getElementById('settingSyncToken');
+  const val = (el && el.value || '').trim();
+  if (!val) { toast('请先生成或填写配对哈希', 'error'); return; }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(val);
+    } else {
+      el.select();
+      document.execCommand('copy');
+    }
+    toast('配对哈希已复制');
+  } catch {
+    try { el.select(); document.execCommand('copy'); toast('配对哈希已复制'); }
+    catch { toast('复制失败，请手动复制', 'error'); }
+  }
+}
+async function pushSyncNow() {
+  const btn = document.getElementById('btnSyncPush');
+  if (btn) { btn.disabled = true; btn.textContent = '推送中…'; }
+  try {
+    const res = await api('/sync/push', { method: 'POST', timeout: 60000 });
+    const d = (res && res.data) || {};
+    const remote = d.remote || {};
+    toast(\`推送完成：健康 \${d.sentHealth ?? 0} / 吞吐 \${d.sentThroughput ?? 0}（对端接收 \${Number(remote.healthAccepted || 0) + Number(remote.throughputAccepted || 0)}）\`);
+    await loadSyncStatus();
+  } catch (e) {
+    toast('推送失败：' + ((e && e.message) || '未知错误'), 'error');
+    await loadSyncStatus();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '立即推送'; }
+  }
+}
+
 async function probeAllNodes() {
   if (_taskBusy) return;
   _taskBusy = true;
@@ -7150,7 +7299,7 @@ const SETTINGS_SLIDERS = [
 function switchSettingsTab(tab) {
   const wrap = document.getElementById('settingsTabs');
   if (wrap) wrap.querySelectorAll('button[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  for (const t of ['general', 'proxy', 'account']) {
+  for (const t of ['general', 'throughput', 'proxy', 'account']) {
     const pane = document.getElementById('stPane-' + t);
     if (!pane) continue;
     const on = t === tab;
@@ -7407,7 +7556,14 @@ function loadSettings(force = false) {
       if (tp4El) tp4El.value = String(d.throughput_4mb_timeout_ms ?? 10000);
       const tp10El = document.getElementById('settingThroughput10Timeout');
       if (tp10El) tp10El.value = String(d.throughput_10mb_timeout_ms ?? 15000);
+      const syncUrlEl = document.getElementById('settingSyncPeerUrl');
+      if (syncUrlEl) syncUrlEl.value = d.sync_peer_url || '';
+      const syncTokenEl = document.getElementById('settingSyncToken');
+      if (syncTokenEl) syncTokenEl.value = d.sync_token || '';
+      const syncAutoEl = document.getElementById('settingSyncAutoPush');
+      if (syncAutoEl) syncAutoEl.checked = d.sync_auto_push !== false;
       if (typeof loadThroughputSummary === 'function') loadThroughputSummary().catch(() => {});
+      if (typeof renderSyncSettingsStatus === 'function') renderSyncSettingsStatus(d);
       syncSettingsSliders();
 
       // 节点清单、bypass 预设等元数据由后端下发，避免前后端各写一份漂移
@@ -9579,6 +9735,16 @@ async function saveSettings() {
     if (!Number.isInteger(tp4) || tp4 < 3000 || tp4 > 120000) { toast('4MB 超时必须为 3000-120000 的整数（毫秒）', 'error'); return; }
     if (!Number.isInteger(tp10) || tp10 < 3000 || tp10 > 180000) { toast('10MB 超时必须为 3000-180000 的整数（毫秒）', 'error'); return; }
   }
+  const syncUrlEl = document.getElementById('settingSyncPeerUrl');
+  const syncTokenEl = document.getElementById('settingSyncToken');
+  const syncAutoEl = document.getElementById('settingSyncAutoPush');
+  let syncUrl = '', syncToken = '';
+  if (syncUrlEl) {
+    syncUrl = (syncUrlEl.value || '').trim();
+    syncToken = (syncTokenEl?.value || '').trim();
+    if (/\\s/.test(syncUrl) || syncUrl.length > 300) { toast('推送地址格式不对（域名或 IP，不能含空格）', 'error'); return; }
+    if (syncToken.length > 200) { toast('配对哈希太长', 'error'); return; }
+  }
 
   const proxy = currentProxyFormValues();
   if (proxy.url && !/^https?:\\/\\/\\S+$/i.test(proxy.url)) {
@@ -9601,6 +9767,11 @@ async function saveSettings() {
       body.throughput_test_url = tpUrl;
       body.throughput_4mb_timeout_ms = tp4;
       body.throughput_10mb_timeout_ms = tp10;
+    }
+    if (syncUrlEl) {
+      body.sync_peer_url = syncUrl;
+      body.sync_token = syncToken;
+      body.sync_auto_push = !!(syncAutoEl && syncAutoEl.checked);
     }
     const prev = proxyFormSnapshot;
     if (prev) {

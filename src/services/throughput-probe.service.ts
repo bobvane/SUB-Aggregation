@@ -559,6 +559,10 @@ export function startThroughputJob(
       await storage.put('throughput:summary', JSON.stringify(summary));
       try { await invalidateSnapshotVersion(storage as never); } catch { /* ignore */ }
       job.status = 'done';
+      // v2.55.4：若配置了推送 VPS，后台自动同步本轮结果
+      void import('./sync.service')
+        .then((m) => m.autoPushIfConfigured(storage as never))
+        .catch(() => { /* 日志由 sync 服务记录 */ });
       logInfo('throughput', '吞吐筛选完成', {
         jobId: job.id,
         total: summary.total,
