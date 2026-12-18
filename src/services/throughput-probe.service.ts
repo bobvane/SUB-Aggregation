@@ -580,6 +580,30 @@ export async function getFailedThroughputFingerprints(
   return failed;
 }
 
+export interface FreshThroughputState {
+  /** 是否存在 7 天内的吞吐结果（任一通过/失败）；false 代表尚未启用/结果已过期 → 输出沿用旧规则 */
+  active: boolean;
+  passed: Set<string>;
+  failed: Set<string>;
+}
+
+/** 当前有效（7 天内）吞吐结果集合；passed/failed 互斥，active=有任一结果 */
+export async function getFreshThroughputState(
+  storage: KVLike,
+  now: number = Date.now()
+): Promise<FreshThroughputState> {
+  const latest = await getAllNodeThroughput(storage);
+  const passed = new Set<string>();
+  const failed = new Set<string>();
+  for (const r of latest) {
+    if (!r || typeof r.timestamp !== 'number') continue;
+    if (now - r.timestamp > THROUGHPUT_RESULT_TTL_MS) continue;
+    if (r.ok) passed.add(r.fingerprint);
+    else failed.add(r.fingerprint);
+  }
+  return { active: passed.size + failed.size > 0, passed, failed };
+}
+
 /** 7 天内已通过（ok=true）节点指纹集合；用于下次筛选时跳过，避免重复消耗流量 */
 export async function getFreshThroughputPassedFingerprints(
   storage: KVLike,

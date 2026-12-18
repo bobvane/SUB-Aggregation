@@ -20,7 +20,7 @@ import { createOperationLog } from './operation-log.service';
 import { KVStorage } from '@/storage/kv';
 import { COUNTRIES, countryFlag, countryDisplayName } from '@/data/country-codes';
 import { getAllNodeHealth, nodeLatencyMs, type NodeHealthLatest } from './node-probe.service';
-import { getFailedThroughputFingerprints } from './throughput-probe.service';
+import { getFreshThroughputState } from './throughput-probe.service';
 import type { FetchFn } from '@/engine/http-client';
 
 /** 协议 → 配置显示名（与前端 displayProtocol 一致） */
@@ -699,12 +699,15 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
         : nodes.filter((n) => isCountryAllowed(n, allowCountries, lockedSet));
 
       // v2.54.9: 吞吐筛选（4MB -> 10MB）不合格节点不进入配置；锁定节点豁免；
-      // 未测过 / 结果过期的节点默认保留，避免功能上线前误清空。
-      const throughputFailed = await getFailedThroughputFingerprints(kv);
+      // v2.55.2: 只要存在 7 天内吞吐结果（筛选已启用），输出只保留「可用节点」：
+      //   锁定节点 + 通过地区/延迟筛选且吞吐已通过的节点；未测/过期节点不再临时混入。
+      //   没有任何有效吞吐结果（未跑过筛选/结果过期）时沿用旧规则，避免清空配置。
+      const throughputState = await getFreshThroughputState(kv);
       const outputNodes = countryNodes.filter((n) => {
         const fp = nodeFingerprint(n);
         if (lockedSet.has(fp)) return true;
-        return !throughputFailed.has(fp);
+        if (!throughputState.active) return true;
+        return throughputState.passed.has(fp);
       });
 
       let content = '';
@@ -764,7 +767,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
       const dropped = new Set(await this.getDroppedNodes());
       const locked = new Set(await this.getLockedNodes());
       const allowCountries = new Set(await this.getOutputCountries());
-      const throughputFailed = await getFailedThroughputFingerprints(kv);
+      const throughputState = await getFreshThroughputState(kv);
 
       // 国家过滤生效时，必须先解析国家码（与 generate() 同源：smartRename 写 metadata.country）。
       // 只在过滤开启时解析，避免无谓的外部查询；生成过一次后 ip_geo 缓存已热。
@@ -809,7 +812,7 @@ export function createConfigService(repos: Repositories, kv: KVStorage, geoFetch
         } else if (!isCountryAllowed(n, allowCountries, locked)) {
           excluded.country++;
           continue;
-        } else if (throughputFailed.has(fp)) {
+        } else if (throughputState.active && !throughputState.passed.has(fp)) {
           excluded.throughput++;
           continue;
         } else {

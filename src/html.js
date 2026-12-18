@@ -2533,6 +2533,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
       </div>
       <div class="segmented" id="nodeHealthSeg" role="group" aria-label="按节点状态筛选">
         <button type="button" data-v="all" class="active" onclick="setNodeFilter('all')">全部</button>
+        <button type="button" data-v="available" onclick="setNodeFilter('available')" title="锁定节点，或通过地区/延迟/吞吐筛选、会进入输出配置的节点">可用<b id="segNodeAvailable">0</b></button>
         <button type="button" data-v="alive" onclick="setNodeFilter('alive')">存活<b id="segNodeAlive">0</b></button>
         <button type="button" data-v="dead" onclick="setNodeFilter('dead')">不通<b id="segNodeDead">0</b></button>
         <button type="button" data-v="dropped" onclick="setNodeFilter('dropped')">已抛弃<b id="segNodeDropped">0</b></button>
@@ -2540,7 +2541,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <button type="button" data-v="unprobed" onclick="setNodeFilter('unprobed')">未探测<b id="segNodeUnprobed">0</b></button>
       </div>
       <select id="nodeHealthFilter" onchange="filterNodes()" aria-label="按节点状态筛选" hidden>
-        <option value="all">所有状态</option><option value="alive">存活</option><option value="dead">不通</option><option value="dropped">已抛弃</option><option value="country">地区未启用</option><option value="unprobed">未探测</option>
+        <option value="all">所有状态</option><option value="available">可用</option><option value="alive">存活</option><option value="dead">不通</option><option value="dropped">已抛弃</option><option value="country">地区未启用</option><option value="unprobed">未探测</option>
       </select>
       <select id="nodeProtocolFilter" class="field-auto" onchange="onNodeProtocolFilterChange()" aria-label="按协议筛选">
         <option value="all">所有协议</option><option value="vmess">VMess</option><option value="vless">VLESS</option><option value="trojan">Trojan</option><option value="ss">Shadowsocks</option><option value="ssr">ShadowsocksR</option><option value="hysteria2">Hysteria2</option><option value="tuic">TUIC</option><option value="wireguard">WireGuard</option><option value="anytls">AnyTLS</option><option value="masque">MASQUE</option><option value="other">其他</option>
@@ -5810,6 +5811,7 @@ function computeNodeView() {
       ? !['vmess','vless','trojan','ss','shadowsocks','ssr','hysteria2','tuic','wireguard','anytls','masque'].includes(String(n.protocol || '').toLowerCase())
       : (protocolFilter === 'ss' ? ['ss','shadowsocks'].includes(String(n.protocol || '').toLowerCase()) : String(n.protocol || '').toLowerCase() === protocolFilter));
   }
+  if (healthFilter === 'available') view = view.filter(n => n.available);
   if (healthFilter === 'alive') view = view.filter(n => n.healthStatus === 'alive');
   if (healthFilter === 'dead') view = view.filter(n => n.healthStatus && n.healthStatus !== 'alive');
   if (healthFilter === 'dropped') view = view.filter(n => n.dropped);
@@ -5832,8 +5834,9 @@ function computeNodeView() {
   }
 
   // 统计与筛选结果无关，单次遍历 state.nodes 计算，避免多次 filter。
-  let alive = 0, dead = 0, dropped = 0, country = 0, unprobed = 0;
+  let available = 0, alive = 0, dead = 0, dropped = 0, country = 0, unprobed = 0;
   for (const n of state.nodes) {
+    if (n.available) available++;
     if (n.healthStatus === 'alive') alive++;
     else if (n.healthStatus) dead++;
     else unprobed++;
@@ -5842,13 +5845,14 @@ function computeNodeView() {
   }
   return {
     view,
-    stats: { alive, dead, dropped, country, unprobed },
+    stats: { available, alive, dead, dropped, country, unprobed },
     healthFilter,
   };
 }
 
 function syncNodeStats(view, stats, healthFilter) {
   const setStat2 = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  setStat2('segNodeAvailable', stats.available);
   setStat2('statsAlive', stats.alive);
   setStat2('statsDead', stats.dead);
   setStat2('statsDropped', stats.dropped);
@@ -5873,6 +5877,7 @@ function nodeRowHTML(n) {
   const isDead = !!st && st !== 'alive';
   const scoreTip = n.score != null ? \`得分 \${n.score}\` : '尚未探测';
   const dropped = n.dropped ? '<span class="badge badge-bad" title="系统健康状态判定失效（连续失败被状态机确认），已从生成的配置中剔除（记录保留，恢复后自动回来）">已抛弃</span>' : '';
+  const availableBadge = n.available ? '<span class="badge badge-ok" title="可用节点：锁定，或通过地区/延迟/吞吐筛选，会进入输出配置">可用</span>' : '';
   const countryExcluded = (n.countryExcluded && !n.locked) ? '<span class="badge badge-muted" title="该节点所在国家不在已选国家组内，不进入输出配置（锁定节点除外）">地区未启用</span>' : '';
   const suspect = n.statusMachine === 'suspect' ? '<span class="badge badge-warn" title="连续失败，观察中">观察中</span>' : '';
   let healthBadge;
@@ -5882,6 +5887,7 @@ function nodeRowHTML(n) {
   else { healthText = '未探测'; healthBadge = \`<span class="badge badge-muted" title="尚未探测"><i class="badge-dot"></i>未探测</span>\`; }
   const statusTitle = [
     healthText,
+    n.available ? '可用' : '',
     n.statusMachine === 'suspect' ? '观察中' : '',
     n.dropped ? '已抛弃' : '',
     (n.countryExcluded && !n.locked) ? '地区未启用' : '',
@@ -5910,7 +5916,7 @@ function nodeRowHTML(n) {
       <td class="nd-addr"><span class="nd-addr-text"\${addrTitle}>\${escHtml(n.server)}<span class="nd-port">:\${escHtml(String(n.port ?? ''))}</span></span></td>
       <td>\${n.tls ? \`<span class="nd-tls" title="TLS 已启用">\${ND_ICON_SHIELD}</span>\` : '<span class="nd-tls-na">—</span>'}</td>
       <td>\${latencyCell(n)}</td>
-      <td class="nd-st"><div class="nd-badges"\${statusTitleAttr}>\${healthBadge}\${suspect}\${dropped}\${countryExcluded}</div></td>
+      <td class="nd-st"><div class="nd-badges"\${statusTitleAttr}>\${availableBadge}\${healthBadge}\${suspect}\${dropped}\${countryExcluded}</div></td>
       <td class="nd-cn">
         <div class="nd-ops">
           <button type="button" class="btn btn-sm\${n.locked ? ' btn-soft' : ''}" title="\${n.locked ? '已锁定：无视健康状态，强制进配置（点击解锁）' : '未锁定：跟随系统健康状态判定进出配置（点击锁定）'}" onclick="toggleNodeLock('\${fp}', \${!n.locked})">\${n.locked ? ND_ICON_UNLOCK : ND_ICON_LOCK}\${n.locked ? '解锁' : '锁定'}</button>

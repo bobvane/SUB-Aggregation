@@ -58,6 +58,7 @@ import {
   THROUGHPUT_STAGE1_TIMEOUT_KEY,
   THROUGHPUT_STAGE2_TIMEOUT_KEY,
   getAllNodeThroughput,
+  getFreshThroughputState,
   getStoredThroughputSummary,
   getThroughputJob,
   getFreshThroughputPassedFingerprints,
@@ -591,6 +592,7 @@ export function createApp(deps: AppDeps): Hono {
     const healthByFp = new Map(healthList.map(h => [h.fingerprint, h]));
     const throughputList = await getAllNodeThroughput(storage);
     const throughputByFp = new Map(throughputList.map(t => [t.fingerprint, t]));
+    const throughputState = await getFreshThroughputState(storage);
     const mapper = (n: import('@/models/node').Node) => {
       const fp = nodeFingerprint(n);
       const h = healthByFp.get(fp);
@@ -603,6 +605,12 @@ export function createApp(deps: AppDeps): Hono {
       const countryExcluded = outputCountries.size > 0
         && !locked.has(fp)
         && (!country || !outputCountries.has(country.toUpperCase()));
+      // v2.55.2「可用节点」：锁定 或（地区/延迟/未禁用通过 + 吞吐已通过）。
+      // 没有任何 7 天内吞吐结果（未启用筛选）时沿用旧规则，避免免费 VPS 上未筛选就全灭。
+      const available = locked.has(fp) || (
+        !disabled.has(fp) && !dropped.has(fp) && !countryExcluded
+        && (!throughputState.active || throughputState.passed.has(fp))
+      );
       return {
         name: n.name,
         protocol: n.protocol,
@@ -631,6 +639,7 @@ export function createApp(deps: AppDeps): Hono {
         throughputMbps: tp?.ok && tp.mbps != null ? tp.mbps : null,
         throughputFailed: tp ? !tp.ok : false,
         throughputTimestamp: tp?.timestamp ?? null,
+        available,
       };
     };
     if (subscriptionId) {

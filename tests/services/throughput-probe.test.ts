@@ -203,28 +203,47 @@ describe('throughput probe job', () => {
 });
 
 describe('throughput filter in generated config', () => {
-  it('吞吐失败节点从输出配置剔除；锁定节点豁免；未测节点保留', async () => {
+  it('筛选启用后仅可用节点进配置：通过/锁定保留，失败/未测剔除', async () => {
     const kv = new MemoryKvAdapter();
     const repos = createRepositories(kv);
-    const ok = mkNode('ok', 'ok.example.com');
-    const bad = mkNode('bad', 'bad.example.com');
+    const passed = mkNode('passed', 'passed.example.com');
+    const failed = mkNode('failed', 'failed.example.com');
     const lockedBad = mkNode('locked-bad', 'locked.example.com');
-    await repos.nodes.setBySubscription('sub1', [ok, bad, lockedBad]);
-    for (const s of ['ok.example.com', 'bad.example.com', 'locked.example.com']) {
-      await repos.settings.set(`ip_geo:${s}`, `${Date.now()}|${countryDisplayName('HK')}`);
+    const untested = mkNode('untested', 'untested.example.com');
+    await repos.nodes.setBySubscription('sub1', [passed, failed, lockedBad, untested]);
+    for (const n of [passed, failed, lockedBad, untested]) {
+      await repos.settings.set(`ip_geo:${n.server}`, `${Date.now()}|${countryDisplayName('HK')}`);
     }
     await repos.settings.set('locked_nodes', JSON.stringify([nodeFingerprint(lockedBad)]));
-    const old = resultFor(bad, false, false);
-    await kv.put(KV_KEYS.throughputLatest(old.fingerprint), JSON.stringify(old));
-    const oldLocked = resultFor(lockedBad, true, false);
-    await kv.put(KV_KEYS.throughputLatest(oldLocked.fingerprint), JSON.stringify(oldLocked));
+    const p = resultFor(passed, true, true);
+    const b = resultFor(failed, false, false);
+    const lb = resultFor(lockedBad, true, false);
+    await kv.put(KV_KEYS.throughputLatest(p.fingerprint), JSON.stringify(p));
+    await kv.put(KV_KEYS.throughputLatest(b.fingerprint), JSON.stringify(b));
+    await kv.put(KV_KEYS.throughputLatest(lb.fingerprint), JSON.stringify(lb));
 
     const svc = createConfigService(repos, kv);
-    const yaml = await svc.generate('mihomo');
-    const parsed = parseYaml(yaml) as Record<string, unknown>;
-    const servers = ((parsed.proxies as Array<Record<string, unknown>>) || []).map((p) => String(p.server));
-    expect(servers).toContain('ok.example.com');
-    expect(servers).not.toContain('bad.example.com');
+    const parsed = parseYaml(await svc.generate('mihomo')) as Record<string, unknown>;
+    const servers = ((parsed.proxies as Array<Record<string, unknown>>) || []).map((x) => String(x.server));
+    expect(servers).toContain('passed.example.com');
     expect(servers).toContain('locked.example.com');
+    expect(servers).not.toContain('failed.example.com');
+    expect(servers).not.toContain('untested.example.com');
+  });
+
+  it('没有任何吞吐结果时沿用旧规则（地区/延迟筛选后全部输出）', async () => {
+    const kv = new MemoryKvAdapter();
+    const repos = createRepositories(kv);
+    const a = mkNode('a', 'a.example.com');
+    const b = mkNode('b', 'b.example.com');
+    await repos.nodes.setBySubscription('sub1', [a, b]);
+    for (const n of [a, b]) {
+      await repos.settings.set(`ip_geo:${n.server}`, `${Date.now()}|${countryDisplayName('HK')}`);
+    }
+    const svc = createConfigService(repos, kv);
+    const parsed = parseYaml(await svc.generate('mihomo')) as Record<string, unknown>;
+    const servers = ((parsed.proxies as Array<Record<string, unknown>>) || []).map((x) => String(x.server));
+    expect(servers).toContain('a.example.com');
+    expect(servers).toContain('b.example.com');
   });
 });
