@@ -907,15 +907,15 @@ tbody tr:hover { background: var(--surface2); }
   content: ""; position: absolute; top: -64px; right: -64px; width: 190px; height: 190px;
   border-radius: 50%; background: var(--accent); opacity: .16; filter: blur(48px); pointer-events: none;
 }
-.health-body { display: flex; align-items: center; gap: 18px; }
+.health-body { display: flex; align-items: center; gap: 14px; }
 .ring-wrap { position: relative; width: 132px; height: 132px; flex: none; }
 .ring-svg { width: 132px; height: 132px; display: block; }
 .ring-center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; }
 .ring-pct { font-size: 30px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1; color: var(--fg); }
 .ring-pct small { font-size: 14px; font-weight: 600; color: var(--muted); margin-left: 1px; }
 .ring-cap { margin-top: 5px; font-size: 10px; color: var(--muted); }
-.health-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 13px; min-width: 0; flex: 1; }
-.health-legend li { display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.health-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 12px; min-width: 0; flex: 1; }
+.health-legend li { display: flex; align-items: center; gap: 7px; color: var(--muted); }
 .health-legend li i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .health-legend li span { white-space: nowrap; }
 .health-legend li b { margin-left: auto; color: var(--fg); font-variant-numeric: tabular-nums; font-weight: 650; }
@@ -3253,7 +3253,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
             </div>
           </div>
         </div>
-      
+      </div>
 
       <!-- ============ 网络代理 ============ -->
       <div class="st-pane" id="stPane-proxy" hidden>
