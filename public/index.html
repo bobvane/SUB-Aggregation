@@ -1899,26 +1899,6 @@ tbody tr:hover { background: var(--surface2); }
 }
 .op-safe > svg { flex: none; margin-top: 1px; color: var(--warn); }
 
-.op-sync { margin-top: 20px; padding: 24px; }
-.op-sync-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.op-sync-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
-.op-dot { position: relative; display: block; width: 10px; height: 10px; flex: none; }
-.op-dot i {
-  position: absolute; inset: 0; border-radius: 50%; background: var(--ok);
-  animation: ping-soft 2s cubic-bezier(0, 0, .2, 1) infinite;
-}
-.op-dot b { position: relative; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); }
-.op-sync-sub { min-width: 0; flex: 1 1 240px; font-size: 14px; color: var(--muted); }
-.op-sync-head .btn { margin-left: auto; }
-.op-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
-@media (min-width: 768px) { .op-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-.op-stat {
-  padding: 16px; border-radius: 16px; border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface2) 40%, transparent);
-}
-.op-stat span { font-size: 12px; color: var(--muted); }
-.op-stat b { display: block; margin-top: 4px; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.op-note { margin: 16px 0 0; font-size: 12px; line-height: 1.7; color: color-mix(in srgb, var(--muted) 90%, transparent); }
 
 .op-all-label { margin: 32px 0 12px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .op-all { overflow: hidden; }
@@ -1953,7 +1933,7 @@ tbody tr:hover { background: var(--surface2); }
 .op-modal-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .op-modal-top select { width: auto; }
 
-.op-link, .op-sync, .op-all { margin-bottom: 0; }
+.op-link, .op-all { margin-bottom: 0; }
 .op-all { padding: 0; }
 .op-ibtn {
   display: grid; place-items: center; width: 32px; height: 32px; flex: none;
@@ -2678,6 +2658,10 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 13 3 3 3-3"/><path d="M12 16V9"/></svg>
           预览配置
         </button>
+        <button type="button" class="btn" id="btnOutputRefresh" onclick="refreshOutputConfig()" title="只重新生成输出配置：不重新拉取订阅、不重新测速、也不强制重新检测国家码">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          <span id="btnOutputRefreshLabel">重新生成</span>
+        </button>
       </div>
       <div class="op-dns" id="opDnsNote" hidden>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
@@ -2687,24 +2671,6 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
         链接中的 token 等同密码，请勿分享给他人；重新生成订阅密钥后旧链接立即失效。
       </p>
-    </div>
-
-    <div class="card op-sync fade-up">
-      <div class="op-sync-head">
-        <div class="op-sync-title"><span class="op-dot" aria-hidden="true"><i></i><b></b></span>同步状态</div>
-        <span class="op-sync-sub" id="opSyncSub">加载中…</span>
-        <button type="button" class="btn btn-sm" id="btnOutputRefresh" onclick="refreshOutputConfig()">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-          <span id="btnOutputRefreshLabel">重新生成</span>
-        </button>
-      </div>
-      <div class="op-stats">
-        <div class="op-stat"><span>输出节点</span><b id="opStatOut">-</b></div>
-        <div class="op-stat"><span>已抛弃</span><b id="opStatDrop" style="color:var(--bad)">-</b></div>
-        <div class="op-stat"><span>锁定节点</span><b id="opStatLock" style="color:var(--violet)">-</b></div>
-        <div class="op-stat"><span>覆盖地区</span><b id="opStatGeo" style="color:var(--accent2)">-</b></div>
-      </div>
-      <p class="op-note" id="opSyncDetail">该操作只重新生成输出配置：不重新拉取订阅、不重新测速、也不强制重新检测国家码。</p>
     </div>
 
     <div class="op-all-label">全部格式链接</div>
@@ -6967,48 +6933,8 @@ function loadOutput(force = false) {
       await loadSubKey();
       if (!isCurrent()) return false;
     }
-    await loadOutputStatus();
-    if (!isCurrent()) return false;
     return true;
   });
-}
-
-/**
- * 输出配置同步状态（v2.38.6）
- * 全部数字来自 /api/output/status：与 getNodes() 同口径，不用节点列表总数冒充。
- */
-async function loadOutputStatus() {
-  const sub = document.getElementById('opSyncSub');
-  const setNum = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-  try {
-    const r = await api('/output/status');
-    if (state.currentPage !== 'output') return;
-    const d = (r && r.data) || {};
-    const n = d.nodes || {};
-    const ex = n.excluded || {};
-    setNum('opStatOut', Number(n.inOutput) || 0);
-    setNum('opStatDrop', Number(ex.dropped) || 0);
-    setNum('opStatLock', Number(n.locked) || 0);
-    setNum('opStatGeo', Number(n.regions) || 0);
-    if (sub) {
-      const parts = [];
-      const snap = (d.formats && d.formats.mihomo) || {};
-      parts.push(snap.state === 'generated' && !d.stale ? '配置已是最新' : '配置待重新生成');
-      if (d.lastGeneratedAt) parts.push('最近生成 ' + new Date(d.lastGeneratedAt).toLocaleString('zh-CN', { hour12: false }));
-      const reasons = [];
-      if (ex.subscriptionDisabled) reasons.push('停用订阅 ' + ex.subscriptionDisabled);
-      if (ex.disabled) reasons.push('手动禁用 ' + ex.disabled);
-      if (ex.dropped) reasons.push('已抛弃 ' + ex.dropped);
-      if (ex.country) reasons.push('地区未启用 ' + ex.country);
-      if (ex.throughput) reasons.push('吞吐未通过 ' + ex.throughput);
-      if (ex.removed) reasons.push('已删除 ' + ex.removed);
-      if (reasons.length) parts.push('未进配置 ' + reasons.join(' / '));
-      if (d.background && d.background.geoRetryActive) parts.push('国家码补全后台重试中');
-      sub.textContent = parts.join(' · ');
-    }
-  } catch (e) {
-    if (sub) sub.textContent = '状态加载失败：' + ((e && e.message) || '未知错误');
-  }
 }
 
 /** 手动刷新输出配置：只失效 + 重新生成 mihomo，不重拉订阅/不测速/不查国家码 */
@@ -7029,7 +6955,6 @@ async function refreshOutputConfig() {
     } else {
       toast('配置生成结果为空，请检查节点与规则', 'error');
     }
-    await loadOutputStatus();
   } catch (e) {
     toast('刷新失败：' + ((e && e.message) || '未知错误'), 'error');
   } finally {
