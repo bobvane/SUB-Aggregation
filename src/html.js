@@ -1923,20 +1923,6 @@ tbody tr:hover { background: var(--surface2); }
 .op-safe > svg { flex: none; margin-top: 1px; color: var(--warn); }
 
 
-.op-all-label { margin: 32px 0 12px; font-size: 13px; font-weight: 500; color: var(--muted); }
-.op-all { overflow: hidden; }
-.op-all-row { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--line); }
-.op-all-row:first-child { border-top: 0; }
-.op-all-row:hover { background: color-mix(in srgb, var(--surface2) 40%, transparent); }
-.op-all-ico { flex: none; font-size: 20px; line-height: 1; }
-.op-all-name { width: 144px; flex: none; font-size: 14px; font-weight: 500; }
-.op-all-url {
-  display: none; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: var(--font-mono); font-size: 12px; color: var(--muted);
-}
-@media (min-width: 768px) { .op-all-url { display: block; } }
-.op-all-ops { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-
 /* 配置预览：终端风窗口 + 行号 */
 .op-term { overflow: hidden; border-radius: 16px; border: 1px solid var(--line); background: #090c1a; }
 .op-term-bar {
@@ -1956,8 +1942,7 @@ tbody tr:hover { background: var(--surface2); }
 .op-modal-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 .op-modal-top select { width: auto; }
 
-.op-link, .op-all { margin-bottom: 0; }
-.op-all { padding: 0; }
+.op-link { margin-bottom: 0; }
 .op-ibtn {
   display: grid; place-items: center; width: 32px; height: 32px; flex: none;
   padding: 0; border: 0; border-radius: 8px; background: transparent;
@@ -2695,9 +2680,6 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
         链接中的 token 等同密码，请勿分享给他人；重新生成订阅密钥后旧链接立即失效。
       </p>
     </div>
-
-    <div class="op-all-label">全部格式链接</div>
-    <div class="card op-all fade-up" id="outputLinks"></div>
 
     <select id="outputFormatSelect" hidden aria-hidden="true" tabindex="-1" onchange="onOutputFormatChange()">
       <option value="mihomo">🐱 Mihomo / Clash / Stash</option>
@@ -6928,7 +6910,7 @@ async function toggleNodeExcluded(fp, excluded) {
 
 // ============ Output ============
 // ============ Output ============
-// 客户端格式清单：卡片、全部格式链接、隐藏 select 共用同一份数据
+// 客户端格式清单：格式卡片、隐藏 select 共用同一份数据
 const OUTPUT_FORMATS = [
   { key: 'mihomo', emoji: '🐱', name: 'Mihomo', desc: 'Mihomo / Clash Meta / OpenClash / Stash' },
   { key: 'singbox', emoji: '📦', name: 'Sing-box', desc: 'Sing-box 原生格式（完整配置）' },
@@ -6960,7 +6942,6 @@ function loadOutput(force = false) {
   return withPageLoad('output', force, async (isCurrent) => {
     if (state.currentPage !== 'output') return false;
     renderOutputFormats();
-    renderOutputUrls();
     if (!subKey) {
       await loadSubKey();
       if (!isCurrent()) return false;
@@ -7049,38 +7030,10 @@ function refreshOutputUrlViews() {
   if (copy) copy.innerHTML = OP_ICON_COPY + '<span>复制链接</span>';
   const dns = document.getElementById('opDnsNote');
   if (dns) dns.hidden = outputFormat !== 'mihomo';
-  document.querySelectorAll('#outputLinks [data-sub-url]').forEach((el) => {
-    el.textContent = subKey ? outputUrlOf(el.dataset.fmt) : '—';
-  });
 }
 
 function toggleOutputUrl() {
   outputUrlHidden = !outputUrlHidden;
-  refreshOutputUrlViews();
-}
-
-async function copyFormatUrlWithFeedback(btn) {
-  if (!subKey) { toast('尚未获取订阅密钥，请刷新重试', 'error'); return; }
-  const ok = await copyText(outputUrlOf(btn.dataset.copyFmt), '已复制订阅链接');
-  if (!ok) return;
-  const old = btn.innerHTML;
-  btn.innerHTML = OP_ICON_CHECK;
-  btn.style.color = 'var(--ok)';
-  setTimeout(() => { btn.innerHTML = old; btn.style.color = ''; }, 1600);
-}
-
-function renderOutputUrls() {
-  const box = document.getElementById('outputLinks');
-  if (!box) return;
-  box.innerHTML = OUTPUT_FORMATS.map((f) => \`<div class="op-all-row">
-      <span class="op-all-ico">\${f.emoji}</span>
-      <span class="op-all-name">\${escHtml(f.name)}</span>
-      <code class="op-all-url" data-sub-url data-fmt="\${f.key}">—</code>
-      <span class="op-all-ops">
-        <button type="button" class="op-ibtn" title="复制链接" aria-label="复制 \${escHtml(f.name)} 订阅链接" data-copy-fmt="\${f.key}" onclick="copyFormatUrlWithFeedback(this)">\${OP_ICON_COPY}</button>
-        <button type="button" class="op-ibtn" title="下载配置文件" aria-label="下载 \${escHtml(f.name)} 配置文件" onclick="downloadConfig('\${f.key}', CONFIG_FILE_NAMES['\${f.key}'] || 'subscription.\${f.key}')">\${OP_ICON_DL}</button>
-      </span>
-    </div>\`).join('');
   refreshOutputUrlViews();
 }
 
