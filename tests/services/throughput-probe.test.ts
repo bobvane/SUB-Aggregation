@@ -5,6 +5,7 @@ import {
   getThroughputJob,
   isThroughputBusy,
   getFailedThroughputFingerprints,
+  getFreshThroughputPassedFingerprints,
   getStoredThroughputSummary,
   setThroughputRunnerForTest,
   resetThroughputStateForTest,
@@ -156,6 +157,39 @@ describe('throughput probe job', () => {
     });
     expect(startThroughputJob(nodes, kv).started).toBe(true);
     await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+  });
+
+  it('7 天内已通过的节点会进入跳过集合；失败/过期不跳过', async () => {
+    const kv = new MemoryKvAdapter();
+    const good = mkNode('good', '10.0.0.1');
+    const bad = mkNode('bad', '10.0.0.2');
+    const oldGood = mkNode('old-good', '10.0.0.3');
+    const g = resultFor(good, true, true);
+    const b = resultFor(bad, false, false);
+    const og = resultFor(oldGood, true, true);
+    og.timestamp = Date.now() - THROUGHPUT_RESULT_TTL_MS - 1;
+    await kv.put(KV_KEYS.throughputLatest(g.fingerprint), JSON.stringify(g));
+    await kv.put(KV_KEYS.throughputLatest(b.fingerprint), JSON.stringify(b));
+    await kv.put(KV_KEYS.throughputLatest(og.fingerprint), JSON.stringify(og));
+    const passed = await getFreshThroughputPassedFingerprints(kv);
+    expect(passed.has(g.fingerprint)).toBe(true);
+    expect(passed.has(b.fingerprint)).toBe(false);
+    expect(passed.has(og.fingerprint)).toBe(false);
+  });
+
+  it('startThroughputJob 记录 skipped 数（复用已通过节点时不重复计数）', async () => {
+    const kv = new MemoryKvAdapter();
+    const nodes = [mkNode('new', '10.0.0.1')];
+    setThroughputRunnerForTest(async (ns, _settings, onResult) => {
+      const r = resultFor(ns[0], true, true);
+      onResult?.(r);
+      return [r];
+    });
+    startThroughputJob(nodes, kv, { skipped: 293 });
+    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+    expect(getThroughputJob()?.skipped).toBe(293);
+    expect(getThroughputJob()?.total).toBe(1);
+    expect((await getStoredThroughputSummary(kv))?.skipped).toBe(293);
   });
 
   it('结果超过 7 天过期后不再用于淘汰', async () => {

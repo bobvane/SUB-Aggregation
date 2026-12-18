@@ -194,6 +194,24 @@ tbody tr:hover { background: var(--accent-soft); }
 .status-error { color: var(--red); }
 .sub-error-detail { margin-top: 4px; max-width: 260px; color: var(--red); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .status-disabled { color: var(--text2); }
+
+/* v2.55：吞吐筛选进度弹窗 */
+.tp-progress { height: 8px; border-radius: 999px; background: var(--surface2); overflow: hidden; margin: 14px 0; }
+.tp-progress > div { height: 100%; border-radius: 999px; background: var(--accent); transition: width .3s ease; }
+.tp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.tp-stat { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface1); }
+.tp-stat .tp-k { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.tp-stat .tp-v { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tp-recent { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface1); max-height: 192px; overflow: auto; }
+.tp-recent-item { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.tp-recent-item:last-child { border-bottom: none; }
+.tp-recent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-recent-stage { color: var(--muted); flex: none; }
+.tp-recent-ok { color: var(--ok); flex: none; }
+.tp-recent-bad { color: var(--bad); flex: none; }
+.tp-note { margin-top: 12px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.tp-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+
 /* ===== Modal ===== */
 .modal-overlay {
   display: none; position: fixed; inset: 0;
@@ -3557,6 +3575,19 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
   </div>
 </div>
 
+<!-- 吞吐筛选确认/进度/结果弹窗 -->
+<div class="modal-overlay" id="throughputModal">
+  <div class="modal-content" style="max-width:560px">
+    <div class="modal-header">
+      <h3 id="throughputModalTitle">⚡ 吞吐筛选</h3>
+      <button class="modal-close" onclick="closeThroughputModal()" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="throughputModalBody"></div>
+  </div>
+</div>
+
 <!-- Config Preview Modal -->
 <div class="modal-overlay" id="configModal">
   <div class="modal-content" style="max-width:768px">
@@ -6118,18 +6149,151 @@ function renderProbeJobProgress(job) {
 
 // ===== 吞吐筛选（4MB -> 10MB）=====
 let _throughputPollTimer = null;
+let _throughputModalJob = null;
+let _throughputModalMode = 'confirm'; // confirm | running | done | error
+let _throughputCandidateInfo = null;
+
+function _tpEscape(s) { return (typeof escHtml === 'function' ? escHtml(String(s)) : String(s)); }
+function _tpMB(bytes) { return (Number(bytes || 0) / 1048576).toFixed(1); }
+function _tpDuration(ms) {
+  const sec = Math.max(0, Math.round(Number(ms || 0) / 1000));
+  const m = Math.floor(sec / 60);
+  const ss = String(sec % 60).padStart(2, '0');
+  return `${m}:${ss}`;
+}
+function _tpEstimate(count) {
+  return { stage4: count * 4, worst: count * 14 };
+}
+function _throughputModalOpen() {
+  const el = document.getElementById('throughputModal');
+  return !!(el && el.classList.contains('show'));
+}
+function openThroughputModal() {
+  const el = document.getElementById('throughputModal');
+  if (el) el.classList.add('show');
+  renderThroughputModal();
+}
+function closeThroughputModal() {
+  const el = document.getElementById('throughputModal');
+  if (el) el.classList.remove('show');
+}
 function renderThroughputSummaryText(summary) {
   const el = document.getElementById('throughputProbeSummary');
   if (!el || !summary) return;
   const mb = Number(summary.bytesTotal || 0) / 1048576;
   const parts = [
-    `候选 ${summary.total}`,
-    `4MB 通过 ${summary.passed4} / 淘汰 ${summary.failed4}`,
-    `10MB 通过 ${summary.passed10} / 淘汰 ${summary.failed10}`,
-    `本轮流量 ${mb.toFixed(1)} MB`,
+    `候选 ${summary.total + Number(summary.skipped || 0)}`,
   ];
+  if (summary.skipped) parts.push(`跳过已通过 ${summary.skipped}`);
+  parts.push(`4MB 通过 ${summary.passed4} / 淘汰 ${summary.failed4}`);
+  parts.push(`10MB 通过 ${summary.passed10} / 淘汰 ${summary.failed10}`);
+  parts.push(`本轮流量 ${mb.toFixed(1)} MB`);
   if (summary.error) parts.push(summary.error);
   el.textContent = parts.join(' · ');
+}
+function renderThroughputJob(job) {
+  const st = document.getElementById('throughputProbeStatus');
+  const btn = document.getElementById('btnThroughputProbe');
+  if (!job) return;
+  const running = job.status === 'running' || job.status === 'queued';
+  if (btn) btn.textContent = running ? '查看吞吐进度' : '开始吞吐筛选';
+  if (!st) return;
+  if (job.status === 'queued') st.textContent = '排队中…';
+  else if (job.status === 'running') st.textContent = `后台筛选中 ${job.completed}/${job.total}（${job.phase === '10mb' ? '10MB 复核' : '4MB 初筛'}）`;
+  else if (job.status === 'error') st.textContent = '筛选中止：' + (job.error || '未知错误');
+  else st.textContent = '筛选完成';
+}
+function renderThroughputModal() {
+  const titleEl = document.getElementById('throughputModalTitle');
+  const bodyEl = document.getElementById('throughputModalBody');
+  if (!bodyEl) return;
+  if (_throughputModalMode === 'confirm') {
+    const c = _throughputCandidateInfo || { count: 0, skipped: 0, toTest: 0 };
+    if (titleEl) titleEl.textContent = '⚡ 开始吞吐筛选';
+    if (!c.toTest) {
+      bodyEl.innerHTML = `<div style="font-size:14px;line-height:1.7">当前 <b>${c.count}</b> 个候选节点均已在 7 天内通过吞吐筛选，无需重测。<br>结果保留 7 天，新增节点或过期后会自动纳入下一次筛选。</div>
+        <div class="tp-actions"><button type="button" class="btn btn-sm" onclick="closeThroughputModal()">关闭</button></div>`;
+      return;
+    }
+    const est = _tpEstimate(c.toTest);
+    bodyEl.innerHTML = `<div style="font-size:14px;line-height:1.75">
+        <div>候选节点：<b>${c.count}</b> 个${c.skipped ? `，其中 <b>${c.skipped}</b> 个已通过（7 天内）将跳过` : ''}</div>
+        <div>本次实际测试：<b style="color:var(--accent)">${c.toTest}</b> 个节点</div>
+        <div style="margin-top:8px">流程：<b>4MB 初筛</b>（默认超时 15 秒）→ 通过者再测一次 <b>10MB</b>（默认 30 秒）；全程串行，超时/中断直接淘汰。</div>
+        <div style="margin-top:8px">流量估算：4MB 阶段最多约 <b>${est.stage4} MB</b>；如果全部通过，10MB 阶段再加约 ${c.toTest * 10} MB，最坏合计约 <b>${est.worst} MB</b>。</div>
+        <div style="margin-top:8px;color:var(--warn)">如果这是免费 VPS / 流量有限的机器，请先确认剩余额度，或先缩减地区/提高延迟筛选严格度。</div>
+        <div class="tp-note">测试在服务器后台运行：开始后可以关闭弹窗或切换其他页面，任务不会中断；完成后会刷新节点列表。</div>
+      </div>
+      <div class="tp-actions">
+        <button type="button" class="btn btn-sm" onclick="closeThroughputModal()">取消</button>
+        <button type="button" class="btn btn-sm btn-primary" id="tpConfirmStartBtn" onclick="confirmThroughputStart()">开始筛选（${c.toTest} 个）</button>
+      </div>`;
+    return;
+  }
+  const job = _throughputModalJob;
+  if (!job) {
+    bodyEl.innerHTML = '<div class="tp-note">暂无任务信息。</div>';
+    return;
+  }
+  const running = job.status === 'running' || job.status === 'queued';
+  const total = Number(job.total || 0);
+  const completed = Number(job.completed || 0);
+  const pct = total > 0 ? Math.min(100, Math.round(completed / total * 100)) : 0;
+  const phaseText = job.status === 'queued' ? '准备中' : job.status === 'running' ? (job.phase === '10mb' ? '10MB 复核' : '4MB 初筛') : job.status === 'done' ? '完成' : '已中止';
+  if (_throughputModalMode === 'done' || job.status === 'done') {
+    if (titleEl) titleEl.textContent = '✅ 吞吐筛选完成';
+    const mb = _tpMB(job.bytesTotal);
+    bodyEl.innerHTML = `<div style="font-size:14px;line-height:1.8">
+        <div>本次测试 <b>${total}</b> 个节点${job.skipped ? `，跳过已通过 <b>${job.skipped}</b> 个` : ''}，耗时 <b>${_tpDuration((job.finishedAt || Date.now()) - job.startedAt)}</b>。</div>
+        <div class="tp-stats" style="margin-top:12px">
+          <div class="tp-stat"><div class="tp-k">4MB 通过</div><div class="tp-v" style="color:var(--ok)">${job.passed4}</div></div>
+          <div class="tp-stat"><div class="tp-k">4MB 淘汰</div><div class="tp-v" style="color:var(--bad)">${job.failed4}</div></div>
+          <div class="tp-stat"><div class="tp-k">10MB 通过</div><div class="tp-v" style="color:var(--ok)">${job.passed10}</div></div>
+          <div class="tp-stat"><div class="tp-k">10MB 淘汰</div><div class="tp-v" style="color:var(--bad)">${job.failed10}</div></div>
+          <div class="tp-stat"><div class="tp-k">本轮流量</div><div class="tp-v">${mb} MB</div></div>
+          <div class="tp-stat"><div class="tp-k">其中 4MB / 10MB</div><div class="tp-v" style="font-size:12px">${_tpMB(job.bytes4Total)} / ${_tpMB(job.bytes10Total)} MB</div></div>
+        </div>
+        <div>吞吐失败节点已从输出配置剔除（锁定节点豁免），结果 7 天内有效；下次筛选会跳过已通过节点，只测新增/过期/失败节点。</div>
+      </div>
+      <div class="tp-actions">
+        <button type="button" class="btn btn-sm" onclick="closeThroughputModal()">关闭</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="closeThroughputModal(); switchPage('nodes')">查看节点列表</button>
+      </div>`;
+    return;
+  }
+  if (_throughputModalMode === 'error' || job.status === 'error') {
+    if (titleEl) titleEl.textContent = '⚠️ 吞吐筛选中止';
+    bodyEl.innerHTML = `<div style="font-size:14px;line-height:1.8;color:var(--bad)">${_tpEscape(job.error || '未知错误')}</div>
+      <div class="tp-note">为避免测试地址/网络异常误伤节点，本次未写入淘汰结果；原有配置和结果保持不变。</div>
+      <div class="tp-actions"><button type="button" class="btn btn-sm" onclick="closeThroughputModal()">关闭</button></div>`;
+    return;
+  }
+  if (titleEl) titleEl.textContent = '⚡ 吞吐筛选中';
+  const recent = (job.recent || []).slice(0, 8).map((r) => `<div class="tp-recent-item">
+      <span class="tp-recent-name">${_tpEscape(r.name)}</span>
+      <span class="tp-recent-stage">${r.stage === '10mb' ? '10MB' : '4MB'}</span>
+      <span class="${r.ok ? 'tp-recent-ok' : 'tp-recent-bad'}">${r.ok ? (Number(r.mbps).toFixed(1) + ' Mbps') : _tpEscape(r.error || '失败')}</span>
+    </div>`).join('');
+  bodyEl.innerHTML = `<div style="font-size:14px;line-height:1.6">
+      <div style="display:flex;justify-content:space-between;gap:10px">
+        <span>${phaseText} · ${completed}/${total}</span><b>${pct}%</b>
+      </div>
+      <div class="tp-progress"><div style="width:${pct}%"></div></div>
+      <div style="font-size:13px;color:var(--text2);min-height:20px">正在测试：<b>${_tpEscape(job.current || '—')}</b></div>
+      <div class="tp-stats">
+        <div class="tp-stat"><div class="tp-k">4MB 通过 / 淘汰</div><div class="tp-v">${job.passed4} / ${job.failed4}</div></div>
+        <div class="tp-stat"><div class="tp-k">10MB 通过 / 淘汰</div><div class="tp-v">${job.passed10} / ${job.failed10}</div></div>
+        <div class="tp-stat"><div class="tp-k">已消耗流量</div><div class="tp-v">${_tpMB(job.bytesTotal)} MB</div></div>
+        <div class="tp-stat"><div class="tp-k">跳过已通过</div><div class="tp-v">${Number(job.skipped || 0)}</div></div>
+        <div class="tp-stat"><div class="tp-k">已用时</div><div class="tp-v">${_tpDuration(Date.now() - job.startedAt)}</div></div>
+        <div class="tp-stat"><div class="tp-k">当前阶段</div><div class="tp-v" style="font-size:13px">${phaseText}</div></div>
+      </div>
+      ${recent ? `<div class="tp-recent">${recent}</div>` : '<div class="tp-note">等待第一个节点结果…</div>'}
+      <div class="tp-note">测试在服务器后台运行：关闭此窗口或切换其他页面不会中断。为控制流量，本轮不会重复测试 7 天内已通过节点。</div>
+    </div>
+    <div class="tp-actions">
+      <button type="button" class="btn btn-sm" onclick="closeThroughputModal()">后台运行</button>
+    </div>`;
 }
 async function loadThroughputSummary() {
   const [res, cand] = await Promise.all([
@@ -6139,45 +6303,50 @@ async function loadThroughputSummary() {
   const d = (res && res.data) || {};
   renderThroughputSummaryText(d.summary);
   const cEl = document.getElementById('throughputProbeCandidates');
-  if (cEl && cand && cand.data && Number.isFinite(Number(cand.data.count))) {
-    const n = Number(cand.data.count);
-    cEl.textContent = `当前候选 ${n} 个（4MB 阶段最多 ${n}×4 = ${n * 4} MB；10MB 阶段按 4MB 通过数另计）`;
+  if (cand && cand.data) {
+    _throughputCandidateInfo = {
+      count: Number(cand.data.count || 0),
+      skipped: Number(cand.data.skipped || 0),
+      toTest: Number(cand.data.toTest || 0),
+    };
+    if (cEl) {
+      const c = _throughputCandidateInfo;
+      cEl.textContent = `候选 ${c.count} 个${c.skipped ? `，已通过跳过 ${c.skipped} 个` : ''}，本次需测 ${c.toTest} 个（4MB 上限 ${c.toTest}×4 = ${c.toTest * 4} MB；10MB 按通过数另计）`;
+    }
   }
-  const st = document.getElementById('throughputProbeStatus');
-  if (st && d.job && (d.job.status === 'running' || d.job.status === 'queued')) {
-    st.textContent = `吞吐筛选中… 已完成 ${d.job.completed}/${d.job.total}`;
-    if (d.job.status === 'running') {
-      const btn = document.getElementById('btnThroughputProbe');
-      if (btn) btn.disabled = true;
+  const job = d.job;
+  if (job) {
+    _throughputModalJob = job;
+    renderThroughputJob(job);
+    if (job.status === 'running' || job.status === 'queued') {
       if (!_throughputPollTimer) pollThroughputProbe();
     }
   }
-}
-function renderThroughputJob(job) {
-  const st = document.getElementById('throughputProbeStatus');
-  if (!st || !job) return;
-  if (job.status === 'queued') st.textContent = '排队中…';
-  else if (job.status === 'running') st.textContent = `吞吐筛选中… ${job.completed}/${job.total}（4MB → 10MB 串行）`;
-  else if (job.status === 'error') st.textContent = '筛选中止：' + (job.error || '未知错误');
-  else st.textContent = '筛选完成';
 }
 function pollThroughputProbe() {
   if (_throughputPollTimer) clearTimeout(_throughputPollTimer);
   _throughputPollTimer = setTimeout(async () => {
     _throughputPollTimer = null;
-    let job = null;
     try {
       const res = await api('/nodes/throughput-probe/status', { timeout: 15000 });
       const d = (res && res.data) || {};
-      job = d.job;
+      const job = d.job;
+      _throughputModalJob = job;
       renderThroughputSummaryText(d.summary);
       renderThroughputJob(job);
+      if (job && _throughputModalOpen() && (_throughputModalMode === 'running' || _throughputModalMode === 'confirm')) {
+        _throughputModalMode = 'running';
+        renderThroughputModal();
+      }
       if (job && (job.status === 'done' || job.status === 'error')) {
+        _throughputModalMode = job.status === 'done' ? 'done' : 'error';
+        if (_throughputModalOpen()) renderThroughputModal();
         const btn = document.getElementById('btnThroughputProbe');
-        if (btn) btn.disabled = false;
+        if (btn) btn.textContent = '开始吞吐筛选';
         if (job.status === 'done') {
           toast(`吞吐筛选完成：10MB 通过 ${job.passed10} / 淘汰 ${job.failed10}`);
           loadNodes(true).catch(() => {});
+          loadThroughputSummary().catch(() => {});
         } else {
           toast('吞吐筛选中止：' + (job.error || '未知错误'), 'error');
         }
@@ -6190,15 +6359,57 @@ function pollThroughputProbe() {
   }, 1000);
 }
 async function startThroughputProbe() {
-  const btn = document.getElementById('btnThroughputProbe');
-  if (btn) btn.disabled = true;
   try {
-    const res = await api('/nodes/throughput-probe', { method: 'POST', timeout: 15000 });
+    const [statusRes, candRes] = await Promise.all([
+      api('/nodes/throughput-probe/status', { timeout: 15000 }),
+      api('/nodes/throughput-probe/candidates', { timeout: 30000 }),
+    ]);
+    const d = (statusRes && statusRes.data) || {};
+    const job = d.job;
+    if (job && (job.status === 'running' || job.status === 'queued')) {
+      _throughputModalJob = job;
+      _throughputModalMode = 'running';
+      openThroughputModal();
+      if (!_throughputPollTimer) pollThroughputProbe();
+      return;
+    }
+    const cd = (candRes && candRes.data) || {};
+    _throughputCandidateInfo = {
+      count: Number(cd.count || 0),
+      skipped: Number(cd.skipped || 0),
+      toTest: Number(cd.toTest || 0),
+    };
+    _throughputModalMode = 'confirm';
+    openThroughputModal();
+  } catch (e) {
+    toast('读取候选节点失败：' + ((e && e.message) || '未知错误'), 'error');
+  }
+}
+async function confirmThroughputStart() {
+  const btn = document.getElementById('tpConfirmStartBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '启动中…'; }
+  try {
+    const res = await api('/nodes/throughput-probe', { method: 'POST', timeout: 30000 });
     const d = (res && res.data) || {};
-    renderThroughputJob(d.job);
+    if (!d.started) {
+      if (d.job && (d.job.status === 'running' || d.job.status === 'queued')) {
+        _throughputModalJob = d.job;
+        _throughputModalMode = 'running';
+        openThroughputModal();
+        if (!_throughputPollTimer) pollThroughputProbe();
+      } else {
+        toast(d.message || '无需测试');
+        closeThroughputModal();
+        loadThroughputSummary().catch(() => {});
+      }
+      return;
+    }
+    _throughputModalJob = d.job;
+    _throughputModalMode = 'running';
+    openThroughputModal();
     pollThroughputProbe();
   } catch (e) {
-    if (btn) btn.disabled = false;
+    if (btn) { btn.disabled = false; btn.textContent = '重试'; }
     toast('启动吞吐筛选失败：' + ((e && e.message) || '未知错误'), 'error');
   }
 }

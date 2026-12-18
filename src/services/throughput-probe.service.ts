@@ -65,6 +65,7 @@ export interface ThroughputLatest {
 export interface ThroughputSummary {
   timestamp: number;
   total: number;
+  skipped: number;
   passed4: number;
   failed4: number;
   passed10: number;
@@ -75,20 +76,35 @@ export interface ThroughputSummary {
 
 export type ThroughputJobStatus = 'queued' | 'running' | 'done' | 'error';
 
+export interface ThroughputRecentItem {
+  name: string;
+  stage: '4mb' | '10mb';
+  ok: boolean;
+  mbps: number | null;
+  bytes: number;
+  error: string | null;
+  timestamp: number;
+}
+
 export interface ThroughputJobView {
   id: string;
   status: ThroughputJobStatus;
   startedAt: number;
   finishedAt: number | null;
   total: number;
+  skipped: number;
   completed: number;
   passed4: number;
   failed4: number;
   passed10: number;
   failed10: number;
   bytesTotal: number;
+  bytes4Total: number;
+  bytes10Total: number;
   phase: 'queued' | '4mb' | '10mb' | 'done';
   current: string | null;
+  currentIndex: number;
+  recent: ThroughputRecentItem[];
   error: string | null;
 }
 
@@ -231,7 +247,8 @@ function emptyStage(expected: number): ThroughputStageResult {
 export async function runThroughputProbe(
   nodes: Node[],
   settings: ThroughputSettings,
-  onResult?: (r: ThroughputLatest) => void
+  onResult?: (r: ThroughputLatest) => void,
+  onProgress?: (p: { index: number; total: number; name: string; phase: '4mb' | '10mb' }) => void
 ): Promise<ThroughputLatest[]> {
   const results: ThroughputLatest[] = [];
   const corePath = resolveCorePath();
@@ -297,6 +314,7 @@ export async function runThroughputProbe(
     }
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
+      onProgress?.({ index: i, total: nodes.length, name: n.name, phase: '4mb' });
       try {
         await selectProbeNode(controllerPort, secret, `n${i}`);
       } catch (e) {
@@ -318,6 +336,7 @@ export async function runThroughputProbe(
         onResult?.(r);
         continue;
       }
+      onProgress?.({ index: i, total: nodes.length, name: n.name, phase: '10mb' });
       const stage10 = await downloadStage(
         mixedPort,
         settings.url,
@@ -367,13 +386,14 @@ let activeThroughputJob: ThroughputJobView | null = null;
 let activeSummary: ThroughputSummary | null = null;
 
 function snapshotJob(job: ThroughputJobView): ThroughputJobView {
-  return { ...job };
+  return { ...job, recent: job.recent.map((r) => ({ ...r })) };
 }
 
 export type ThroughputRunner = (
   nodes: Node[],
   settings: ThroughputSettings,
-  onResult?: (r: ThroughputLatest) => void
+  onResult?: (r: ThroughputLatest) => void,
+  onProgress?: (p: { index: number; total: number; name: string; phase: '4mb' | '10mb' }) => void
 ) => Promise<ThroughputLatest[]>;
 
 let testRunner: ThroughputRunner | null = null;
@@ -413,7 +433,7 @@ export async function getStoredThroughputSummary(storage: KVLike): Promise<Throu
 export function startThroughputJob(
   nodes: Node[],
   storage: KVLike,
-  opts?: { settings?: ThroughputSettings }
+  opts?: { settings?: ThroughputSettings; skipped?: number }
 ): { started: boolean; job: ThroughputJobView } {
   if (isThroughputBusy() && activeThroughputJob) {
     return { started: false, job: snapshotJob(activeThroughputJob) };
@@ -424,14 +444,19 @@ export function startThroughputJob(
     startedAt: Date.now(),
     finishedAt: null,
     total: nodes.length,
+    skipped: opts?.skipped ?? 0,
     completed: 0,
     passed4: 0,
     failed4: 0,
     passed10: 0,
     failed10: 0,
     bytesTotal: 0,
+    bytes4Total: 0,
+    bytes10Total: 0,
     phase: 'queued',
     current: null,
+    currentIndex: 0,
+    recent: [],
     error: null,
   };
   activeThroughputJob = job;
@@ -443,16 +468,38 @@ export function startThroughputJob(
       const settings = opts?.settings ?? await readThroughputSettings(storage);
       const runner = testRunner ?? runThroughputProbe;
       const results = await runner(nodes, settings, (r) => {
-        if (r.stage4.bytes > 0) job.bytesTotal += r.stage4.bytes;
-        if (r.stage10 && r.stage10.bytes > 0) job.bytesTotal += r.stage10.bytes;
+        const nodeName = nodes.find((n) => nodeFingerprint(n) === r.fingerprint)?.name || r.nodeId;
+        if (r.stage4.bytes > 0) {
+          job.bytesTotal += r.stage4.bytes;
+          job.bytes4Total += r.stage4.bytes;
+        }
+        if (r.stage10 && r.stage10.bytes > 0) {
+          job.bytesTotal += r.stage10.bytes;
+          job.bytes10Total += r.stage10.bytes;
+        }
         if (r.passed4) job.passed4 += 1;
         else job.failed4 += 1;
         if (r.passed4) {
           if (r.passed10) job.passed10 += 1;
           else job.failed10 += 1;
         }
-        job.current = r.nodeId;
+        const recentItem: ThroughputRecentItem = {
+          name: nodeName,
+          stage: r.passed4 ? '10mb' : '4mb',
+          ok: r.ok,
+          mbps: r.mbps,
+          bytes: r.stage4.bytes + (r.stage10?.bytes || 0),
+          error: r.error,
+          timestamp: Date.now(),
+        };
+        job.recent.unshift(recentItem);
+        if (job.recent.length > 30) job.recent.length = 30;
+        job.current = nodeName;
         job.completed += 1;
+      }, (p) => {
+        job.current = p.name;
+        job.currentIndex = p.index;
+        job.phase = p.phase;
       });
       job.phase = 'done';
 
@@ -470,6 +517,7 @@ export function startThroughputJob(
       const summary: ThroughputSummary = {
         timestamp: Date.now(),
         total: nodes.length,
+        skipped: job.skipped,
         passed4: job.passed4,
         failed4: job.failed4,
         passed10: job.passed10,
@@ -530,6 +578,21 @@ export async function getFailedThroughputFingerprints(
     if (!r.ok) failed.add(r.fingerprint);
   }
   return failed;
+}
+
+/** 7 天内已通过（ok=true）节点指纹集合；用于下次筛选时跳过，避免重复消耗流量 */
+export async function getFreshThroughputPassedFingerprints(
+  storage: KVLike,
+  now: number = Date.now()
+): Promise<Set<string>> {
+  const latest = await getAllNodeThroughput(storage);
+  const passed = new Set<string>();
+  for (const r of latest) {
+    if (!r || typeof r.timestamp !== 'number') continue;
+    if (now - r.timestamp > THROUGHPUT_RESULT_TTL_MS) continue;
+    if (r.ok) passed.add(r.fingerprint);
+  }
+  return passed;
 }
 
 /** 仅测试用：重置正在进行的任务/摘要（避免测试互扰） */

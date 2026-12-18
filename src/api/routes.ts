@@ -60,6 +60,7 @@ import {
   getAllNodeThroughput,
   getStoredThroughputSummary,
   getThroughputJob,
+  getFreshThroughputPassedFingerprints,
   startThroughputJob,
   readThroughputSettings,
 } from '@/services/throughput-probe.service';
@@ -2218,8 +2219,24 @@ export function createApp(deps: AppDeps): Hono {
         const code = (n.metadata?.country || '').toUpperCase();
         return !!code && allowCountries.has(code);
       });
-      const { started, job } = startThroughputJob(candidates, storage);
-      return c.json({ success: true, data: { started, job } });
+      // 7 天内已通过的节点跳过硬吞吐测试，只测新增/过期/此前失败的节点
+      const passedFresh = await getFreshThroughputPassedFingerprints(storage);
+      const toTest = candidates.filter((n) => !passedFresh.has(nodeFingerprint(n)));
+      const skipped = candidates.length - toTest.length;
+      if (toTest.length === 0) {
+        return c.json({
+          success: true,
+          data: {
+            started: false,
+            skipped,
+            candidates: candidates.length,
+            job: getThroughputJob(),
+            message: '候选节点均已在 7 天内通过吞吐筛选，本次无需重测',
+          },
+        });
+      }
+      const { started, job } = startThroughputJob(toTest, storage, { skipped });
+      return c.json({ success: true, data: { started, skipped, candidates: candidates.length, job } });
     } catch (e) {
       return c.json({ success: false, error: { code: 'THROUGHPUT_PROBE_FAILED', message: (e as Error).message } }, 500);
     }
@@ -2249,7 +2266,16 @@ export function createApp(deps: AppDeps): Hono {
         const code = (n.metadata?.country || '').toUpperCase();
         return !!code && allowCountries.has(code);
       });
-      return c.json({ success: true, data: { count: candidates.length } });
+      const passedFresh = await getFreshThroughputPassedFingerprints(storage);
+      const toTest = candidates.filter((n) => !passedFresh.has(nodeFingerprint(n)));
+      return c.json({
+        success: true,
+        data: {
+          count: candidates.length,
+          skipped: candidates.length - toTest.length,
+          toTest: toTest.length,
+        },
+      });
     } catch (e) {
       return c.json({ success: false, error: { code: 'THROUGHPUT_CANDIDATES_FAILED', message: (e as Error).message } }, 500);
     }
