@@ -58,12 +58,13 @@ import {
   THROUGHPUT_TEST_URL_KEY,
   THROUGHPUT_STAGE1_TIMEOUT_KEY,
   THROUGHPUT_STAGE2_TIMEOUT_KEY,
+  THROUGHPUT_AUTO_INTERVAL_KEY,
   getAllNodeThroughput,
   getStoredThroughputSummary,
   getThroughputJob,
-  getFreshThroughputPassedFingerprints,
   startThroughputJob,
   readThroughputSettings,
+  selectThroughputCandidates,
 } from '@/services/throughput-probe.service';
 import { getCoreStatus, getLatestCoreRelease, upgradeCore } from '@/services/core-upgrade.service';
 import { logWarn } from '@/services/app-logger.service';
@@ -1871,7 +1872,7 @@ export function createApp(deps: AppDeps): Hono {
     const subUpdate = await loadSubUpdateSchedule(repos.settings);
     const coreDropRaw = await repos.settings.get(CORE_DROP_LATENCY_KEY);
     const coreTestUrlsRaw = await repos.settings.get(CORE_TEST_URLS_KEY);
-    const throughputSettings = await readThroughputSettings(repos.settings);
+    const throughputSettings = await readThroughputSettings(storage);
     const syncSettings = await readSyncSettings(storage);
     const syncLastPushRaw = await repos.settings.get('sync:last_push');
     const syncLastReceiveRaw = await repos.settings.get('sync:last_receive');
@@ -1911,6 +1912,7 @@ export function createApp(deps: AppDeps): Hono {
         throughput_test_url: throughputSettings.url,
         throughput_4mb_timeout_ms: throughputSettings.stage1TimeoutMs,
         throughput_10mb_timeout_ms: throughputSettings.stage2TimeoutMs,
+        throughput_auto_interval_hours: throughputSettings.autoIntervalHours,
         sync_peer_url: syncSettings.peerUrl,
         sync_token: syncSettings.token,
         sync_auto_push: syncSettings.autoPush,
@@ -1956,6 +1958,7 @@ export function createApp(deps: AppDeps): Hono {
       throughput_test_url?: unknown;
       throughput_4mb_timeout_ms?: unknown;
       throughput_10mb_timeout_ms?: unknown;
+      throughput_auto_interval_hours?: unknown;
       sync_peer_url?: unknown;
       sync_token?: unknown;
       sync_auto_push?: unknown;
@@ -2078,6 +2081,13 @@ export function createApp(deps: AppDeps): Hono {
         return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '10MB 超时须为 3000-180000 的整数（毫秒）' } }, 400);
       }
       await repos.settings.set(THROUGHPUT_STAGE2_TIMEOUT_KEY, String(v));
+    }
+    if (body.throughput_auto_interval_hours !== undefined) {
+      const v = Number(body.throughput_auto_interval_hours);
+      if (!Number.isInteger(v) || v < 0 || v > 24) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '自动吞吐筛选间隔须为 0-24 的整数（小时，0=关闭）' } }, 400);
+      }
+      await repos.settings.set(THROUGHPUT_AUTO_INTERVAL_KEY, String(v));
     }
     if (body.sync_peer_url !== undefined) {
       if (typeof body.sync_peer_url !== 'string' || /\s/.test(body.sync_peer_url.trim()) || body.sync_peer_url.trim().length > 300) {
@@ -2319,22 +2329,7 @@ export function createApp(deps: AppDeps): Hono {
   // v2.55：吞吐筛选后台任务（4MB -> 10MB 串行，只测当前候选节点）
   app.post('/api/nodes/throughput-probe', requireAuth(auth), async (c) => {
     try {
-      const nodes = await config.getNodes();
-      const named = await config.autoNamed(nodes);
-      const allowCountries = new Set(await config.getOutputCountries());
-      const locked = new Set(await config.getLockedNodes());
-      const candidates = named.filter((n) => {
-        const fp = nodeFingerprint(n);
-        if (locked.has(fp)) return true;
-        if (allowCountries.size === 0) return true;
-        if (n.protocol === 'masque') return false;
-        const code = (n.metadata?.country || '').toUpperCase();
-        return !!code && allowCountries.has(code);
-      });
-      // 7 天内已通过的节点跳过硬吞吐测试，只测新增/过期/此前失败的节点
-      const passedFresh = await getFreshThroughputPassedFingerprints(storage);
-      const toTest = candidates.filter((n) => !passedFresh.has(nodeFingerprint(n)));
-      const skipped = candidates.length - toTest.length;
+      const { candidates, toTest, skipped } = await selectThroughputCandidates(config, storage);
       if (toTest.length === 0) {
         return c.json({
           success: true,
@@ -2366,25 +2361,12 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get('/api/nodes/throughput-probe/candidates', requireAuth(auth), async (c) => {
     try {
-      const nodes = await config.getNodes();
-      const named = await config.autoNamed(nodes);
-      const allowCountries = new Set(await config.getOutputCountries());
-      const locked = new Set(await config.getLockedNodes());
-      const candidates = named.filter((n) => {
-        const fp = nodeFingerprint(n);
-        if (locked.has(fp)) return true;
-        if (allowCountries.size === 0) return true;
-        if (n.protocol === 'masque') return false;
-        const code = (n.metadata?.country || '').toUpperCase();
-        return !!code && allowCountries.has(code);
-      });
-      const passedFresh = await getFreshThroughputPassedFingerprints(storage);
-      const toTest = candidates.filter((n) => !passedFresh.has(nodeFingerprint(n)));
+      const { candidates, toTest, skipped } = await selectThroughputCandidates(config, storage);
       return c.json({
         success: true,
         data: {
           count: candidates.length,
-          skipped: candidates.length - toTest.length,
+          skipped,
           toTest: toTest.length,
         },
       });

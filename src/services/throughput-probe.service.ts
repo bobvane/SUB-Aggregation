@@ -24,10 +24,16 @@ import { logInfo, logWarn, logError } from './app-logger.service';
 export const THROUGHPUT_TEST_URL_KEY = 'throughput_test_url';
 export const THROUGHPUT_STAGE1_TIMEOUT_KEY = 'throughput_4mb_timeout_ms';
 export const THROUGHPUT_STAGE2_TIMEOUT_KEY = 'throughput_10mb_timeout_ms';
+/** 自动吞吐筛选间隔（小时）：0=关闭，1-24=每隔 N 小时自动执行 */
+export const THROUGHPUT_AUTO_INTERVAL_KEY = 'throughput_auto_interval_hours';
+/** 上次吞吐任务启动时间（手动/自动共用，用于计算下次自动执行时间） */
+export const THROUGHPUT_AUTO_LAST_AT_KEY = 'throughput_auto_last_at';
 
 export const DEFAULT_THROUGHPUT_TEST_URL = 'https://proof.ovh.net/files/10Mb.dat';
 export const DEFAULT_THROUGHPUT_STAGE1_TIMEOUT_MS = 10000;
 export const DEFAULT_THROUGHPUT_STAGE2_TIMEOUT_MS = 15000;
+export const DEFAULT_THROUGHPUT_AUTO_INTERVAL_HOURS = 0;
+export const MAX_THROUGHPUT_AUTO_INTERVAL_HOURS = 24;
 export const THROUGHPUT_STAGE1_BYTES = 4 * 1024 * 1024;
 export const THROUGHPUT_STAGE2_BYTES = 10 * 1024 * 1024;
 export const THROUGHPUT_RESULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -36,6 +42,8 @@ export interface ThroughputSettings {
   url: string;
   stage1TimeoutMs: number;
   stage2TimeoutMs: number;
+  /** 0=关闭；1-24=每隔 N 小时自动执行 */
+  autoIntervalHours: number;
 }
 
 export interface ThroughputStageResult {
@@ -116,24 +124,35 @@ type KVLike = {
   listValues?: (prefix: string) => Promise<Array<{ key: string; value: string }>>;
 };
 
-function parseSettings(rawUrl: string | null, raw1: string | null, raw2: string | null): ThroughputSettings {
+function parseSettings(
+  rawUrl: string | null,
+  raw1: string | null,
+  raw2: string | null,
+  rawAuto: string | null
+): ThroughputSettings {
   const url = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : DEFAULT_THROUGHPUT_TEST_URL;
   const n1 = Number(raw1);
   const n2 = Number(raw2);
+  const nAuto = Number(rawAuto);
   return {
     url,
     stage1TimeoutMs: Number.isFinite(n1) && n1 >= 3000 && n1 <= 120000 ? Math.round(n1) : DEFAULT_THROUGHPUT_STAGE1_TIMEOUT_MS,
     stage2TimeoutMs: Number.isFinite(n2) && n2 >= 3000 && n2 <= 180000 ? Math.round(n2) : DEFAULT_THROUGHPUT_STAGE2_TIMEOUT_MS,
+    autoIntervalHours:
+      rawAuto !== null && rawAuto.trim() !== '' && Number.isInteger(nAuto) && nAuto >= 0 && nAuto <= MAX_THROUGHPUT_AUTO_INTERVAL_HOURS
+        ? nAuto
+        : DEFAULT_THROUGHPUT_AUTO_INTERVAL_HOURS,
   };
 }
 
 export async function readThroughputSettings(storage: { get(key: string): Promise<string | null> }): Promise<ThroughputSettings> {
-  const [u, t1, t2] = await Promise.all([
+  const [u, t1, t2, auto] = await Promise.all([
     storage.get(KV_KEYS.setting(THROUGHPUT_TEST_URL_KEY)),
     storage.get(KV_KEYS.setting(THROUGHPUT_STAGE1_TIMEOUT_KEY)),
     storage.get(KV_KEYS.setting(THROUGHPUT_STAGE2_TIMEOUT_KEY)),
+    storage.get(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY)),
   ]);
-  return parseSettings(u, t1, t2);
+  return parseSettings(u, t1, t2, auto);
 }
 
 function getFreePort(): Promise<number> {
@@ -461,6 +480,10 @@ export function startThroughputJob(
     error: null,
   };
   activeThroughputJob = job;
+  // 任何吞吐任务（手动/自动）启动都刷新时间戳，避免自动任务紧接着再跑一轮浪费流量
+  try {
+    void storage.put(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY), String(Date.now())).catch(() => { /* ignore */ });
+  } catch { /* ignore */ }
   logInfo('throughput', '开始吞吐筛选', { jobId: job.id, total: nodes.length, skipped: job.skipped });
 
   void (async () => {
@@ -672,4 +695,89 @@ export function resetThroughputStateForTest(): void {
   activeThroughputJob = null;
   activeSummary = null;
   testRunner = null;
+}
+
+type ThroughputCandidateConfig = {
+  getNodes(): Promise<Node[]>;
+  autoNamed(nodes: Node[]): Promise<Node[]>;
+  getOutputCountries(): Promise<string[]>;
+  getLockedNodes(): Promise<string[]>;
+};
+
+/**
+ * 计算吞吐候选：与手动 POST /api/nodes/throughput-probe 完全同口径。
+ * 返回地区筛选后的候选、7 天内已通过跳过的数量，以及本次需要实际测试的节点。
+ */
+export async function selectThroughputCandidates(
+  config: ThroughputCandidateConfig,
+  storage: KVLike
+): Promise<{ candidates: Node[]; toTest: Node[]; skipped: number }> {
+  const nodes = await config.getNodes();
+  const named = await config.autoNamed(nodes);
+  const allowCountries = new Set(await config.getOutputCountries());
+  const locked = new Set(await config.getLockedNodes());
+  const candidates = named.filter((n) => {
+    const fp = nodeFingerprint(n);
+    if (locked.has(fp)) return true;
+    if (allowCountries.size === 0) return true;
+    if (n.protocol === 'masque') return false;
+    const code = (n.metadata?.country || '').toUpperCase();
+    return !!code && allowCountries.has(code);
+  });
+  const passedFresh = await getFreshThroughputPassedFingerprints(storage);
+  const toTest = candidates.filter((n) => !passedFresh.has(nodeFingerprint(n)));
+  return { candidates, toTest, skipped: candidates.length - toTest.length };
+}
+
+export type AutoThroughputReason = 'disabled' | 'busy' | 'not_due' | 'no_candidates' | 'started';
+
+export interface AutoThroughputResult {
+  started: boolean;
+  reason: AutoThroughputReason;
+  candidates: number;
+  skipped: number;
+  job?: ThroughputJobView;
+}
+
+/**
+ * 自动吞吐筛选调度：由整点 cron 每分钟检查时只在 :30 调用。
+ * - interval=0 关闭；
+ * - 距离上次吞吐任务（手动/自动）启动不足 N 小时则跳过；
+ * - 任务运行中不排队；
+ * - 没有需要测试的候选时不启动，也不刷新时间戳（新增节点下一整点可被纳入）。
+ */
+export async function maybeStartAutoThroughputJob(
+  storage: KVLike,
+  config: ThroughputCandidateConfig,
+  now: number = Date.now()
+): Promise<AutoThroughputResult> {
+  const settings = await readThroughputSettings(storage);
+  const hours = settings.autoIntervalHours;
+  if (hours <= 0) {
+    return { started: false, reason: 'disabled', candidates: 0, skipped: 0 };
+  }
+  if (isThroughputBusy()) {
+    return { started: false, reason: 'busy', candidates: 0, skipped: 0, job: activeThroughputJob ? snapshotJob(activeThroughputJob) : undefined };
+  }
+  const lastRaw = await storage.get(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY));
+  const lastAt = Number(lastRaw || 0);
+  const intervalMs = hours * 60 * 60 * 1000;
+  // 留 1 分钟容差：整点 cron 的秒级抖动不应导致 1 小时间隔变成 2 小时
+  if (Number.isFinite(lastAt) && lastAt > 0 && now - lastAt < intervalMs - 60_000) {
+    return { started: false, reason: 'not_due', candidates: 0, skipped: 0 };
+  }
+  const { candidates, toTest, skipped } = await selectThroughputCandidates(config, storage);
+  if (toTest.length === 0) {
+    return { started: false, reason: 'no_candidates', candidates: candidates.length, skipped };
+  }
+  const { started, job } = startThroughputJob(toTest, storage, { skipped, settings });
+  if (started) {
+    logInfo('throughput', '自动吞吐筛选触发', {
+      intervalHours: hours,
+      candidates: candidates.length,
+      skipped,
+      jobId: job.id,
+    });
+  }
+  return { started, reason: started ? 'started' : 'busy', candidates: candidates.length, skipped, job };
 }

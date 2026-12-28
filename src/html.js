@@ -3173,6 +3173,15 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
                   <input class="st-input" id="settingThroughput10Timeout" type="number" min="3000" max="180000" step="1000" style="max-width:130px;margin-top:4px">
                 </label>
               </div>
+              <div class="st-field" style="margin-top:10px">
+                <label class="st-check-row" style="padding-top:0;gap:8px"><input type="checkbox" id="settingThroughputAutoEnabled"> 自动执行吞吐筛选</label>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px">
+                  <label class="st-label" for="settingThroughputAutoInterval" style="margin:0">间隔（小时，1-24）
+                    <input class="st-input" id="settingThroughputAutoInterval" type="number" min="1" max="24" step="1" value="6" style="max-width:120px;margin-top:4px">
+                  </label>
+                  <span class="st-hint">关闭时不自动测试；开启后每 N 小时自动跑一次（每小时 30 分检查）；手动/自动吞吐任务都会重新计时；仅吞吐测试完成后才自动推送 VPS。</span>
+                </div>
+              </div>
               <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
                 <button type="button" class="btn btn-primary btn-sm" id="btnThroughputProbe" onclick="startThroughputProbe()">开始吞吐筛选</button>
                 <span class="st-hint" id="throughputProbeStatus"></span>
@@ -3187,7 +3196,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
           <div class="card st-section">
             <div class="st-sec-head">
               <span class="st-sec-ico"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/><path d="m12 4 8 8-8 8"/><path d="M4 4v16"/></svg></span>
-              <div><h3>推送 VPS（测试结果同步）</h3><p>本机测完把结果推给另一台实例；接收方只填配对哈希即可</p></div>
+              <div><h3>推送 VPS（测试结果同步）</h3><p>吞吐测试完成后把结果推给另一台实例；节点立即测速不推送；接收方只填配对哈希即可</p></div>
             </div>
             <div class="st-stack">
               <div class="st-field">
@@ -3205,7 +3214,7 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
                 <p class="st-hint">把生成的哈希复制到另一台实例的这里；接收方保存后即可接收，推送方还需要填写上面的 VPS 地址。</p>
               </div>
               <div class="st-field">
-                <label class="st-check-row" style="padding-top:0;gap:8px"><input type="checkbox" id="settingSyncAutoPush" checked> 测速/吞吐完成后自动推送到 VPS</label>
+                <label class="st-check-row" style="padding-top:0;gap:8px"><input type="checkbox" id="settingSyncAutoPush" checked> 吞吐测试完成后自动推送到 VPS</label>
               </div>
               <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
                 <button type="button" class="btn btn-sm" onclick="pushSyncNow()" id="btnSyncPush">立即推送</button>
@@ -6577,7 +6586,7 @@ function renderSyncSettingsStatus(d) {
     if (!token) st.textContent = '同步未启用：填写配对哈希并保存后即可接收/推送';
     else if (!url) st.textContent = '已配置配对哈希（可接收推送）；未填写 VPS 地址，暂不推送';
     else st.textContent = autoPush
-      ? '已配置：可接收推送，测速/吞吐完成后自动推送（也可手动立即推送）'
+      ? '已配置：可接收推送，吞吐测试完成后自动推送（节点立即测速不推送，也可手动立即推送）'
       : '已配置：可接收推送；自动推送已关闭，可手动立即推送';
   }
   if (box) {
@@ -7525,6 +7534,11 @@ function loadSettings(force = false) {
       if (tp4El) tp4El.value = String(d.throughput_4mb_timeout_ms ?? 10000);
       const tp10El = document.getElementById('settingThroughput10Timeout');
       if (tp10El) tp10El.value = String(d.throughput_10mb_timeout_ms ?? 15000);
+      const tpAutoEl = document.getElementById('settingThroughputAutoEnabled');
+      const tpAutoIntEl = document.getElementById('settingThroughputAutoInterval');
+      const tpAutoHours = Number(d.throughput_auto_interval_hours ?? 0);
+      if (tpAutoEl) tpAutoEl.checked = tpAutoHours > 0;
+      if (tpAutoIntEl) tpAutoIntEl.value = String(tpAutoHours > 0 ? tpAutoHours : 6);
       const syncUrlEl = document.getElementById('settingSyncPeerUrl');
       if (syncUrlEl) syncUrlEl.value = d.sync_peer_url || '';
       const syncTokenEl = document.getElementById('settingSyncToken');
@@ -9693,9 +9707,12 @@ async function saveSettings() {
   const tpUrlEl = document.getElementById('settingThroughputTestUrl');
   const tp4El = document.getElementById('settingThroughput4Timeout');
   const tp10El = document.getElementById('settingThroughput10Timeout');
+  const tpAutoEl = document.getElementById('settingThroughputAutoEnabled');
+  const tpAutoIntEl = document.getElementById('settingThroughputAutoInterval');
   let tpUrl = '';
   let tp4 = NaN;
   let tp10 = NaN;
+  let tpAutoHours = 0;
   if (tpUrlEl) {
     tpUrl = (tpUrlEl.value || '').trim();
     tp4 = parseInt(tp4El?.value || '', 10);
@@ -9703,6 +9720,16 @@ async function saveSettings() {
     if (!/^https?:\\/\\/\\S+$/i.test(tpUrl)) { toast('吞吐测试地址须为 http(s) URL', 'error'); return; }
     if (!Number.isInteger(tp4) || tp4 < 3000 || tp4 > 120000) { toast('4MB 超时必须为 3000-120000 的整数（毫秒）', 'error'); return; }
     if (!Number.isInteger(tp10) || tp10 < 3000 || tp10 > 180000) { toast('10MB 超时必须为 3000-180000 的整数（毫秒）', 'error'); return; }
+  }
+  if (tpAutoEl) {
+    if (tpAutoEl.checked) {
+      tpAutoHours = parseInt(tpAutoIntEl?.value || '', 10);
+      if (!Number.isInteger(tpAutoHours) || tpAutoHours < 1 || tpAutoHours > 24) {
+        toast('自动吞吐筛选间隔须为 1-24 的整数（小时）', 'error'); return;
+      }
+    } else {
+      tpAutoHours = 0;
+    }
   }
   const syncUrlEl = document.getElementById('settingSyncPeerUrl');
   const syncTokenEl = document.getElementById('settingSyncToken');
@@ -9736,6 +9763,9 @@ async function saveSettings() {
       body.throughput_test_url = tpUrl;
       body.throughput_4mb_timeout_ms = tp4;
       body.throughput_10mb_timeout_ms = tp10;
+    }
+    if (tpAutoEl) {
+      body.throughput_auto_interval_hours = tpAutoHours;
     }
     if (syncUrlEl) {
       body.sync_peer_url = syncUrl;

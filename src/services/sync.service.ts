@@ -512,7 +512,7 @@ export async function pushSyncResults(
   }
 }
 
-/** 测速/吞吐完成后调用：只有配置了地址+哈希且开启自动推送才执行，失败只记日志不影响主流程 */
+/** 吞吐测试完成后调用：只有配置了地址+哈希且开启自动推送才执行，失败只记日志不影响主流程 */
 export async function autoPushIfConfigured(storage: KVStorage | { get: (k: string) => Promise<string | null> }): Promise<void> {
   try {
     const settings = await readSyncSettings(storage);

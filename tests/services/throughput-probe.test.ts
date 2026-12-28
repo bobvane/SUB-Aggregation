@@ -9,9 +9,13 @@ import {
   getStoredThroughputSummary,
   setThroughputRunnerForTest,
   resetThroughputStateForTest,
+  readThroughputSettings,
+  maybeStartAutoThroughputJob,
   THROUGHPUT_STAGE1_BYTES,
   THROUGHPUT_STAGE2_BYTES,
   THROUGHPUT_RESULT_TTL_MS,
+  THROUGHPUT_AUTO_INTERVAL_KEY,
+  THROUGHPUT_AUTO_LAST_AT_KEY,
   type ThroughputLatest,
   type ThroughputStageResult,
 } from '@/services/throughput-probe.service';
@@ -245,5 +249,82 @@ describe('throughput filter in generated config', () => {
     const servers = ((parsed.proxies as Array<Record<string, unknown>>) || []).map((x) => String(x.server));
     expect(servers).toContain('a.example.com');
     expect(servers).toContain('b.example.com');
+  });
+});
+
+describe('自动吞吐筛选调度', () => {
+  const cfgFor = (nodes: Node[]) => ({
+    getNodes: async () => nodes,
+    autoNamed: async (ns: Node[]) => ns,
+    getOutputCountries: async () => [] as string[],
+    getLockedNodes: async () => [] as string[],
+  });
+
+  it('读取 0-24 小时间隔：默认关闭，非法值回退 0', async () => {
+    const kv = new MemoryKvAdapter();
+    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(0);
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '6');
+    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(6);
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '24');
+    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(24);
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '25');
+    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(0);
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '-1');
+    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(0);
+  });
+
+  it('0=关闭时不自动启动', async () => {
+    const kv = new MemoryKvAdapter();
+    const r = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('a', '10.0.0.1')]), Date.now());
+    expect(r.started).toBe(false);
+    expect(r.reason).toBe('disabled');
+    expect(getThroughputJob()).toBeNull();
+  });
+
+  it('开启且到期时自动启动并刷新 last_at；未到期不重复启动', async () => {
+    const kv = new MemoryKvAdapter();
+    const nodes = [mkNode('a', '10.0.0.1')];
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '6');
+    setThroughputRunnerForTest(async (ns, _settings, onResult) => {
+      const r = resultFor(ns[0], true, true);
+      onResult?.(r);
+      return [r];
+    });
+    const now = 1_800_000_000_000;
+    const first = await maybeStartAutoThroughputJob(kv, cfgFor(nodes), now);
+    expect(first.started).toBe(true);
+    expect(first.reason).toBe('started');
+    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+    expect(Number(await kv.get(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY)))).toBeGreaterThan(0);
+
+    resetThroughputStateForTest();
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '6');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY), String(now - 5 * 3600_000));
+    const early = await maybeStartAutoThroughputJob(kv, cfgFor(nodes), now);
+    expect(early.started).toBe(false);
+    expect(early.reason).toBe('not_due');
+
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY), String(now - 6 * 3600_000 - 60_000));
+    setThroughputRunnerForTest(async (ns, _settings, onResult) => {
+      const r = resultFor(ns[0], true, true);
+      onResult?.(r);
+      return [r];
+    });
+    const due = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('b', '10.0.0.2')]), now);
+    expect(due.started).toBe(true);
+    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+  });
+
+  it('候选全部在 7 天内通过时自动任务不启动、不耗流量', async () => {
+    const kv = new MemoryKvAdapter();
+    const node = mkNode('passed', '10.0.0.1');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '1');
+    const passed = resultFor(node, true, true);
+    await kv.put(KV_KEYS.throughputLatest(passed.fingerprint), JSON.stringify(passed));
+    const r = await maybeStartAutoThroughputJob(kv, cfgFor([node]), Date.now());
+    expect(r.started).toBe(false);
+    expect(r.reason).toBe('no_candidates');
+    expect(r.candidates).toBe(1);
+    expect(r.skipped).toBe(1);
   });
 });

@@ -913,11 +913,6 @@ async function doProbeAllNodes(
     failedSample,
   });
 
-  // v2.55.4：若配置了推送 VPS，后台自动同步本轮结果（失败不影响测活）
-  void import('./sync.service')
-    .then((m) => m.autoPushIfConfigured(storage as never))
-    .catch(() => { /* 日志由 sync 服务记录 */ });
-
   // v2.36.3: 测活完成统一落操作日志（手动/订阅刷新/自动更新 4 个入口共用此处，一处全覆盖）
   try {
     const { createOperationLog } = await import('@/services/operation-log.service');
