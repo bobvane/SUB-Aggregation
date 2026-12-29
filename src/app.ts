@@ -246,18 +246,16 @@ export async function runScheduled(
   // 每分钟未识别国家码自动重试（v2.19.1）：发现未识别 IP 全量批量重查，连续重试 10 次后停止并提示检查节点
   // v2.25.0：任务门闩（active 哨兵）——正常态（无未识别 IP）直接短路，0 KV 写，不再每分钟跑全量/写归零状态
   if (cron === '* * * * *') {
-    // 吞吐自动筛选：独立于订阅更新，每小时 :30 检查一次是否到期（间隔 0=关闭，1-24 小时）
+    // 吞吐自动筛选：每分钟检查一次；只在香港时间每天配置的 HH:mm 触发（空=关闭）
     const tickNow = scheduledTime || Date.now();
-    if (new Date(tickNow).getUTCMinutes() === 30) {
-      try {
-        const configForThroughput = createConfigService(repos, kv);
-        const auto = await maybeStartAutoThroughputJob(kv, configForThroughput, tickNow);
-        if (auto.started) {
-          console.warn(`[ThroughputAuto] 自动吞吐筛选已启动: 候选 ${auto.candidates}，跳过 ${auto.skipped}`);
-        }
-      } catch (e) {
-        console.warn(`[ThroughputAuto] 自动吞吐筛选调度失败: ${(e as Error).message}`);
+    try {
+      const configForThroughput = createConfigService(repos, kv);
+      const auto = await maybeStartAutoThroughputJob(kv, configForThroughput, tickNow);
+      if (auto.started) {
+        console.warn(`[ThroughputAuto] 自动吞吐筛选已启动: 候选 ${auto.candidates}，跳过 ${auto.skipped}`);
       }
+    } catch (e) {
+      console.warn(`[ThroughputAuto] 自动吞吐筛选调度失败: ${(e as Error).message}`);
     }
 
     // 家宽实验：独立调度，总开关关闭时直接短路（只读写 home_lab:*）

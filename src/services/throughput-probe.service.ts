@@ -24,16 +24,16 @@ import { logInfo, logWarn, logError } from './app-logger.service';
 export const THROUGHPUT_TEST_URL_KEY = 'throughput_test_url';
 export const THROUGHPUT_STAGE1_TIMEOUT_KEY = 'throughput_4mb_timeout_ms';
 export const THROUGHPUT_STAGE2_TIMEOUT_KEY = 'throughput_10mb_timeout_ms';
-/** 自动吞吐筛选间隔（小时）：0=关闭，1-24=每隔 N 小时自动执行 */
-export const THROUGHPUT_AUTO_INTERVAL_KEY = 'throughput_auto_interval_hours';
-/** 上次吞吐任务启动时间（手动/自动共用，用于计算下次自动执行时间） */
+/** 自动吞吐筛选时间（香港时间 HH:mm，空字符串=关闭） */
+export const THROUGHPUT_AUTO_TIME_KEY = 'throughput_auto_time';
+/** 上次吞吐任务启动时间（手动/自动共用，用于判断当天是否已跑过） */
 export const THROUGHPUT_AUTO_LAST_AT_KEY = 'throughput_auto_last_at';
 
 export const DEFAULT_THROUGHPUT_TEST_URL = 'https://proof.ovh.net/files/10Mb.dat';
 export const DEFAULT_THROUGHPUT_STAGE1_TIMEOUT_MS = 10000;
 export const DEFAULT_THROUGHPUT_STAGE2_TIMEOUT_MS = 15000;
-export const DEFAULT_THROUGHPUT_AUTO_INTERVAL_HOURS = 0;
-export const MAX_THROUGHPUT_AUTO_INTERVAL_HOURS = 24;
+export const DEFAULT_THROUGHPUT_AUTO_TIME = '';
+export const HONG_KONG_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
 export const THROUGHPUT_STAGE1_BYTES = 4 * 1024 * 1024;
 export const THROUGHPUT_STAGE2_BYTES = 10 * 1024 * 1024;
 export const THROUGHPUT_RESULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -42,8 +42,8 @@ export interface ThroughputSettings {
   url: string;
   stage1TimeoutMs: number;
   stage2TimeoutMs: number;
-  /** 0=关闭；1-24=每隔 N 小时自动执行 */
-  autoIntervalHours: number;
+  /** 香港时间 HH:mm；空字符串=关闭 */
+  autoTime: string;
 }
 
 export interface ThroughputStageResult {
@@ -124,24 +124,25 @@ type KVLike = {
   listValues?: (prefix: string) => Promise<Array<{ key: string; value: string }>>;
 };
 
+function parseAutoTime(raw: string | null): string {
+  const v = (raw || '').trim();
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : DEFAULT_THROUGHPUT_AUTO_TIME;
+}
+
 function parseSettings(
   rawUrl: string | null,
   raw1: string | null,
   raw2: string | null,
-  rawAuto: string | null
+  rawAutoTime: string | null
 ): ThroughputSettings {
   const url = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : DEFAULT_THROUGHPUT_TEST_URL;
   const n1 = Number(raw1);
   const n2 = Number(raw2);
-  const nAuto = Number(rawAuto);
   return {
     url,
     stage1TimeoutMs: Number.isFinite(n1) && n1 >= 3000 && n1 <= 120000 ? Math.round(n1) : DEFAULT_THROUGHPUT_STAGE1_TIMEOUT_MS,
     stage2TimeoutMs: Number.isFinite(n2) && n2 >= 3000 && n2 <= 180000 ? Math.round(n2) : DEFAULT_THROUGHPUT_STAGE2_TIMEOUT_MS,
-    autoIntervalHours:
-      rawAuto !== null && rawAuto.trim() !== '' && Number.isInteger(nAuto) && nAuto >= 0 && nAuto <= MAX_THROUGHPUT_AUTO_INTERVAL_HOURS
-        ? nAuto
-        : DEFAULT_THROUGHPUT_AUTO_INTERVAL_HOURS,
+    autoTime: parseAutoTime(rawAutoTime),
   };
 }
 
@@ -150,7 +151,7 @@ export async function readThroughputSettings(storage: { get(key: string): Promis
     storage.get(KV_KEYS.setting(THROUGHPUT_TEST_URL_KEY)),
     storage.get(KV_KEYS.setting(THROUGHPUT_STAGE1_TIMEOUT_KEY)),
     storage.get(KV_KEYS.setting(THROUGHPUT_STAGE2_TIMEOUT_KEY)),
-    storage.get(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY)),
+    storage.get(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY)),
   ]);
   return parseSettings(u, t1, t2, auto);
 }
@@ -729,7 +730,7 @@ export async function selectThroughputCandidates(
   return { candidates, toTest, skipped: candidates.length - toTest.length };
 }
 
-export type AutoThroughputReason = 'disabled' | 'busy' | 'not_due' | 'no_candidates' | 'started';
+export type AutoThroughputReason = 'disabled' | 'busy' | 'not_due' | 'already_ran' | 'no_candidates' | 'started';
 
 export interface AutoThroughputResult {
   started: boolean;
@@ -739,12 +740,21 @@ export interface AutoThroughputResult {
   job?: ThroughputJobView;
 }
 
+/** 把毫秒时间戳换算成香港时间（UTC+8，无夏令时）的日期键与 HH:mm */
+function hongKongParts(ms: number): { dateKey: string; hhmm: string } {
+  const shifted = new Date(ms + HONG_KONG_UTC_OFFSET_MS);
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const mm = String(shifted.getUTCMinutes()).padStart(2, '0');
+  return { dateKey: shifted.toISOString().slice(0, 10), hhmm: `${hh}:${mm}` };
+}
+
 /**
- * 自动吞吐筛选调度：由整点 cron 每分钟检查时只在 :30 调用。
- * - interval=0 关闭；
- * - 距离上次吞吐任务（手动/自动）启动不足 N 小时则跳过；
+ * 自动吞吐筛选调度：每分钟 cron 调用一次。
+ * - autoTime 为空=关闭；
+ * - 只在香港时间（UTC+8）每天配置的 HH:mm 触发；
+ * - 当天已经跑过吞吐（手动或自动）则跳过；
  * - 任务运行中不排队；
- * - 没有需要测试的候选时不启动，也不刷新时间戳（新增节点下一整点可被纳入）。
+ * - 没有需要测试的候选时不启动，也不刷新时间戳。
  */
 export async function maybeStartAutoThroughputJob(
   storage: KVLike,
@@ -752,19 +762,21 @@ export async function maybeStartAutoThroughputJob(
   now: number = Date.now()
 ): Promise<AutoThroughputResult> {
   const settings = await readThroughputSettings(storage);
-  const hours = settings.autoIntervalHours;
-  if (hours <= 0) {
+  const autoTime = settings.autoTime;
+  if (!autoTime) {
     return { started: false, reason: 'disabled', candidates: 0, skipped: 0 };
   }
-  if (isThroughputBusy()) {
-    return { started: false, reason: 'busy', candidates: 0, skipped: 0, job: activeThroughputJob ? snapshotJob(activeThroughputJob) : undefined };
+  const hk = hongKongParts(now);
+  if (hk.hhmm !== autoTime) {
+    return { started: false, reason: 'not_due', candidates: 0, skipped: 0 };
   }
   const lastRaw = await storage.get(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY));
   const lastAt = Number(lastRaw || 0);
-  const intervalMs = hours * 60 * 60 * 1000;
-  // 留 1 分钟容差：整点 cron 的秒级抖动不应导致 1 小时间隔变成 2 小时
-  if (Number.isFinite(lastAt) && lastAt > 0 && now - lastAt < intervalMs - 60_000) {
-    return { started: false, reason: 'not_due', candidates: 0, skipped: 0 };
+  if (Number.isFinite(lastAt) && lastAt > 0 && hongKongParts(lastAt).dateKey === hk.dateKey) {
+    return { started: false, reason: 'already_ran', candidates: 0, skipped: 0 };
+  }
+  if (isThroughputBusy()) {
+    return { started: false, reason: 'busy', candidates: 0, skipped: 0, job: activeThroughputJob ? snapshotJob(activeThroughputJob) : undefined };
   }
   const { candidates, toTest, skipped } = await selectThroughputCandidates(config, storage);
   if (toTest.length === 0) {
@@ -773,7 +785,8 @@ export async function maybeStartAutoThroughputJob(
   const { started, job } = startThroughputJob(toTest, storage, { skipped, settings });
   if (started) {
     logInfo('throughput', '自动吞吐筛选触发', {
-      intervalHours: hours,
+      autoTime,
+      hongKongDate: hk.dateKey,
       candidates: candidates.length,
       skipped,
       jobId: job.id,

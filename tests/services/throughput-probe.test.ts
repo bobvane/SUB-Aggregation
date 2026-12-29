@@ -14,7 +14,7 @@ import {
   THROUGHPUT_STAGE1_BYTES,
   THROUGHPUT_STAGE2_BYTES,
   THROUGHPUT_RESULT_TTL_MS,
-  THROUGHPUT_AUTO_INTERVAL_KEY,
+  THROUGHPUT_AUTO_TIME_KEY,
   THROUGHPUT_AUTO_LAST_AT_KEY,
   type ThroughputLatest,
   type ThroughputStageResult,
@@ -252,7 +252,7 @@ describe('throughput filter in generated config', () => {
   });
 });
 
-describe('自动吞吐筛选调度', () => {
+describe('自动吞吐筛选调度（香港时间每日定点）', () => {
   const cfgFor = (nodes: Node[]) => ({
     getNodes: async () => nodes,
     autoNamed: async (ns: Node[]) => ns,
@@ -260,20 +260,22 @@ describe('自动吞吐筛选调度', () => {
     getLockedNodes: async () => [] as string[],
   });
 
-  it('读取 0-24 小时间隔：默认关闭，非法值回退 0', async () => {
+  it('读取 HH:mm：默认关闭，非法值回退为空', async () => {
     const kv = new MemoryKvAdapter();
-    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(0);
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '6');
-    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(6);
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '24');
-    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(24);
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '25');
-    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(0);
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '-1');
-    expect((await readThroughputSettings(kv)).autoIntervalHours).toBe(0);
+    expect((await readThroughputSettings(kv)).autoTime).toBe('');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '06:30');
+    expect((await readThroughputSettings(kv)).autoTime).toBe('06:30');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '23:59');
+    expect((await readThroughputSettings(kv)).autoTime).toBe('23:59');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '24:00');
+    expect((await readThroughputSettings(kv)).autoTime).toBe('');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '6:30');
+    expect((await readThroughputSettings(kv)).autoTime).toBe('');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '');
+    expect((await readThroughputSettings(kv)).autoTime).toBe('');
   });
 
-  it('0=关闭时不自动启动', async () => {
+  it('关闭时不自动启动', async () => {
     const kv = new MemoryKvAdapter();
     const r = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('a', '10.0.0.1')]), Date.now());
     expect(r.started).toBe(false);
@@ -281,47 +283,78 @@ describe('自动吞吐筛选调度', () => {
     expect(getThroughputJob()).toBeNull();
   });
 
-  it('开启且到期时自动启动并刷新 last_at；未到期不重复启动', async () => {
+  it('按香港时间（UTC+8）每天 HH:mm 触发；错分钟不触发', async () => {
     const kv = new MemoryKvAdapter();
-    const nodes = [mkNode('a', '10.0.0.1')];
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '6');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '12:00');
     setThroughputRunnerForTest(async (ns, _settings, onResult) => {
       const r = resultFor(ns[0], true, true);
       onResult?.(r);
       return [r];
     });
-    const now = 1_800_000_000_000;
-    const first = await maybeStartAutoThroughputJob(kv, cfgFor(nodes), now);
-    expect(first.started).toBe(true);
-    expect(first.reason).toBe('started');
-    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
-    expect(Number(await kv.get(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY)))).toBeGreaterThan(0);
-
-    resetThroughputStateForTest();
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '6');
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY), String(now - 5 * 3600_000));
-    const early = await maybeStartAutoThroughputJob(kv, cfgFor(nodes), now);
+    // UTC 03:59 = 香港 11:59 → 不触发
+    const early = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('a', '10.0.0.1')]), Date.parse('2026-12-28T03:59:00Z'));
     expect(early.started).toBe(false);
     expect(early.reason).toBe('not_due');
+    // UTC 04:00 = 香港 12:00 → 触发
+    const due = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('b', '10.0.0.2')]), Date.parse('2026-12-28T04:00:00Z'));
+    expect(due.started).toBe(true);
+    expect(due.reason).toBe('started');
+    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+  });
 
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY), String(now - 6 * 3600_000 - 60_000));
+  it('UTC 跨日换算：UTC 16:30 = 香港次日 00:30 能触发', async () => {
+    const kv = new MemoryKvAdapter();
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '00:30');
     setThroughputRunnerForTest(async (ns, _settings, onResult) => {
       const r = resultFor(ns[0], true, true);
       onResult?.(r);
       return [r];
     });
-    const due = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('b', '10.0.0.2')]), now);
-    expect(due.started).toBe(true);
+    const r = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('a', '10.0.0.1')]), Date.parse('2026-12-28T16:30:00Z'));
+    expect(r.started).toBe(true);
+    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+  });
+
+  it('当天已跑过（手动或自动）则跳过；次日同一时间可再跑', async () => {
+    const kv = new MemoryKvAdapter();
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '12:00');
+    setThroughputRunnerForTest(async (ns, _settings, onResult) => {
+      const r = resultFor(ns[0], true, true);
+      onResult?.(r);
+      return [r];
+    });
+    const day1 = Date.parse('2026-12-28T04:00:00Z'); // HK 12:00
+    const first = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('a', '10.0.0.1')]), day1);
+    expect(first.started).toBe(true);
+    await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_LAST_AT_KEY), String(day1));
+
+    resetThroughputStateForTest();
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '12:00');
+    // 同一天 12:00 再次检查 → 已跑过
+    const again = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('b', '10.0.0.2')]), day1);
+    expect(again.started).toBe(false);
+    expect(again.reason).toBe('already_ran');
+
+    // 次日 12:00 → 可以触发
+    setThroughputRunnerForTest(async (ns, _settings, onResult) => {
+      const r = resultFor(ns[0], true, true);
+      onResult?.(r);
+      return [r];
+    });
+    const nextDay = Date.parse('2026-12-29T04:00:00Z');
+    const next = await maybeStartAutoThroughputJob(kv, cfgFor([mkNode('c', '10.0.0.3')]), nextDay);
+    expect(next.started).toBe(true);
     await vi.waitFor(() => expect(getThroughputJob()?.status).toBe('done'));
   });
 
   it('候选全部在 7 天内通过时自动任务不启动、不耗流量', async () => {
     const kv = new MemoryKvAdapter();
     const node = mkNode('passed', '10.0.0.1');
-    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_INTERVAL_KEY), '1');
+    await kv.put(KV_KEYS.setting(THROUGHPUT_AUTO_TIME_KEY), '12:00');
     const passed = resultFor(node, true, true);
     await kv.put(KV_KEYS.throughputLatest(passed.fingerprint), JSON.stringify(passed));
-    const r = await maybeStartAutoThroughputJob(kv, cfgFor([node]), Date.now());
+    const r = await maybeStartAutoThroughputJob(kv, cfgFor([node]), Date.parse('2026-12-28T04:00:00Z'));
     expect(r.started).toBe(false);
     expect(r.reason).toBe('no_candidates');
     expect(r.candidates).toBe(1);

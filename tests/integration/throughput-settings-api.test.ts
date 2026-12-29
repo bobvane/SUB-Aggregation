@@ -12,7 +12,7 @@ interface ThroughputSettingsData {
   throughput_test_url: string;
   throughput_4mb_timeout_ms: number;
   throughput_10mb_timeout_ms: number;
-  throughput_auto_interval_hours: number;
+  throughput_auto_time: string;
 }
 
 describe('吞吐设置 API', () => {
@@ -62,21 +62,21 @@ describe('吞吐设置 API', () => {
     cookie = `sub_session=${data.token}`;
   });
 
-  it('默认自动间隔 0（关闭）', async () => {
+  it('默认自动时间空（关闭）', async () => {
     const d = await getSettings();
-    expect(d.throughput_auto_interval_hours).toBe(0);
+    expect(d.throughput_auto_time).toBe('');
     expect(d.throughput_4mb_timeout_ms).toBe(10000);
     expect(d.throughput_10mb_timeout_ms).toBe(15000);
   });
 
-  it('保存 0-24 小时并回读；吞吐 URL/超时也正确回读（回归：原始 storage 读取）', async () => {
+  it('保存香港时间 HH:mm 并回读；吞吐 URL/超时也正确回读（回归：原始 storage 读取）', async () => {
     const put = await request('/api/settings', {
       method: 'PUT',
       body: JSON.stringify({
         throughput_test_url: 'https://example.com/10mb.bin',
         throughput_4mb_timeout_ms: 12000,
         throughput_10mb_timeout_ms: 18000,
-        throughput_auto_interval_hours: 6,
+        throughput_auto_time: '06:30',
       }),
     });
     expect(put.status).toBe(200);
@@ -84,21 +84,21 @@ describe('吞吐设置 API', () => {
     expect(d.throughput_test_url).toBe('https://example.com/10mb.bin');
     expect(d.throughput_4mb_timeout_ms).toBe(12000);
     expect(d.throughput_10mb_timeout_ms).toBe(18000);
-    expect(d.throughput_auto_interval_hours).toBe(6);
+    expect(d.throughput_auto_time).toBe('06:30');
 
     const off = await request('/api/settings', {
       method: 'PUT',
-      body: JSON.stringify({ throughput_auto_interval_hours: 0 }),
+      body: JSON.stringify({ throughput_auto_time: '' }),
     });
     expect(off.status).toBe(200);
-    expect((await getSettings()).throughput_auto_interval_hours).toBe(0);
+    expect((await getSettings()).throughput_auto_time).toBe('');
   });
 
-  it('非法间隔（-1/25/小数/非数字）返回 400', async () => {
-    for (const bad of [-1, 25, 1.5, 'abc']) {
+  it('非法时间（24:00/6:30/25:00/非字符串）返回 400', async () => {
+    for (const bad of ['24:00', '6:30', '25:00', 630, null]) {
       const res = await request('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify({ throughput_auto_interval_hours: bad }),
+        body: JSON.stringify({ throughput_auto_time: bad }),
       });
       expect(res.status).toBe(400);
     }

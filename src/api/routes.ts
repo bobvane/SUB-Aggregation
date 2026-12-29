@@ -58,7 +58,7 @@ import {
   THROUGHPUT_TEST_URL_KEY,
   THROUGHPUT_STAGE1_TIMEOUT_KEY,
   THROUGHPUT_STAGE2_TIMEOUT_KEY,
-  THROUGHPUT_AUTO_INTERVAL_KEY,
+  THROUGHPUT_AUTO_TIME_KEY,
   getAllNodeThroughput,
   getStoredThroughputSummary,
   getThroughputJob,
@@ -1912,7 +1912,7 @@ export function createApp(deps: AppDeps): Hono {
         throughput_test_url: throughputSettings.url,
         throughput_4mb_timeout_ms: throughputSettings.stage1TimeoutMs,
         throughput_10mb_timeout_ms: throughputSettings.stage2TimeoutMs,
-        throughput_auto_interval_hours: throughputSettings.autoIntervalHours,
+        throughput_auto_time: throughputSettings.autoTime,
         sync_peer_url: syncSettings.peerUrl,
         sync_token: syncSettings.token,
         sync_auto_push: syncSettings.autoPush,
@@ -1958,7 +1958,7 @@ export function createApp(deps: AppDeps): Hono {
       throughput_test_url?: unknown;
       throughput_4mb_timeout_ms?: unknown;
       throughput_10mb_timeout_ms?: unknown;
-      throughput_auto_interval_hours?: unknown;
+      throughput_auto_time?: unknown;
       sync_peer_url?: unknown;
       sync_token?: unknown;
       sync_auto_push?: unknown;
@@ -2082,12 +2082,15 @@ export function createApp(deps: AppDeps): Hono {
       }
       await repos.settings.set(THROUGHPUT_STAGE2_TIMEOUT_KEY, String(v));
     }
-    if (body.throughput_auto_interval_hours !== undefined) {
-      const v = Number(body.throughput_auto_interval_hours);
-      if (!Number.isInteger(v) || v < 0 || v > 24) {
-        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '自动吞吐筛选间隔须为 0-24 的整数（小时，0=关闭）' } }, 400);
+    if (body.throughput_auto_time !== undefined) {
+      if (typeof body.throughput_auto_time !== 'string') {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '自动吞吐筛选时间须为 HH:mm 字符串（空字符串=关闭）' } }, 400);
       }
-      await repos.settings.set(THROUGHPUT_AUTO_INTERVAL_KEY, String(v));
+      const v = body.throughput_auto_time.trim();
+      if (v !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) {
+        return c.json({ success: false, error: { code: 'INVALID_PARAMETER', message: '自动吞吐筛选时间须为 HH:mm（香港时间，空字符串=关闭）' } }, 400);
+      }
+      await repos.settings.set(THROUGHPUT_AUTO_TIME_KEY, v);
     }
     if (body.sync_peer_url !== undefined) {
       if (typeof body.sync_peer_url !== 'string' || /\s/.test(body.sync_peer_url.trim()) || body.sync_peer_url.trim().length > 300) {

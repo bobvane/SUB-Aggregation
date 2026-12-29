@@ -3151,12 +3151,12 @@ select.st-input option { background: var(--bg2); color: var(--fg); }
                 </label>
               </div>
               <div class="st-field" style="margin-top:10px">
-                <label class="st-check-row" style="padding-top:0;gap:8px"><input type="checkbox" id="settingThroughputAutoEnabled"> 自动执行吞吐筛选</label>
+                <label class="st-check-row" style="padding-top:0;gap:8px"><input type="checkbox" id="settingThroughputAutoEnabled"> 每天自动执行吞吐筛选</label>
                 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:6px">
-                  <label class="st-label" for="settingThroughputAutoInterval" style="margin:0">间隔（小时，1-24）
-                    <input class="st-input" id="settingThroughputAutoInterval" type="number" min="1" max="24" step="1" value="6" style="max-width:120px;margin-top:4px">
+                  <label class="st-label" for="settingThroughputAutoTime" style="margin:0">执行时间（香港时间）
+                    <input class="st-input" id="settingThroughputAutoTime" type="time" step="60" value="03:00" style="max-width:150px;margin-top:4px">
                   </label>
-                  <span class="st-hint">关闭时不自动测试；开启后每 N 小时自动跑一次（每小时 30 分检查）；手动/自动吞吐任务都会重新计时；仅吞吐测试完成后才自动推送 VPS。</span>
+                  <span class="st-hint">关闭时不自动测试；开启后按香港时间（UTC+8）每天在该时间执行一次；当天已跑过吞吐（手动或自动）则跳过；仅吞吐测试完成后才自动推送 VPS。</span>
                 </div>
               </div>
               <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
@@ -7503,10 +7503,10 @@ function loadSettings(force = false) {
       const tp10El = document.getElementById('settingThroughput10Timeout');
       if (tp10El) tp10El.value = String(d.throughput_10mb_timeout_ms ?? 15000);
       const tpAutoEl = document.getElementById('settingThroughputAutoEnabled');
-      const tpAutoIntEl = document.getElementById('settingThroughputAutoInterval');
-      const tpAutoHours = Number(d.throughput_auto_interval_hours ?? 0);
-      if (tpAutoEl) tpAutoEl.checked = tpAutoHours > 0;
-      if (tpAutoIntEl) tpAutoIntEl.value = String(tpAutoHours > 0 ? tpAutoHours : 6);
+      const tpAutoTimeEl = document.getElementById('settingThroughputAutoTime');
+      const tpAutoTime = String(d.throughput_auto_time || '');
+      if (tpAutoEl) tpAutoEl.checked = /^([01]\d|2[0-3]):[0-5]\d$/.test(tpAutoTime);
+      if (tpAutoTimeEl) tpAutoTimeEl.value = /^([01]\d|2[0-3]):[0-5]\d$/.test(tpAutoTime) ? tpAutoTime : '03:00';
       const syncUrlEl = document.getElementById('settingSyncPeerUrl');
       if (syncUrlEl) syncUrlEl.value = d.sync_peer_url || '';
       const syncTokenEl = document.getElementById('settingSyncToken');
@@ -9676,11 +9676,11 @@ async function saveSettings() {
   const tp4El = document.getElementById('settingThroughput4Timeout');
   const tp10El = document.getElementById('settingThroughput10Timeout');
   const tpAutoEl = document.getElementById('settingThroughputAutoEnabled');
-  const tpAutoIntEl = document.getElementById('settingThroughputAutoInterval');
+  const tpAutoTimeEl = document.getElementById('settingThroughputAutoTime');
   let tpUrl = '';
   let tp4 = NaN;
   let tp10 = NaN;
-  let tpAutoHours = 0;
+  let tpAutoTime = '';
   if (tpUrlEl) {
     tpUrl = (tpUrlEl.value || '').trim();
     tp4 = parseInt(tp4El?.value || '', 10);
@@ -9691,12 +9691,12 @@ async function saveSettings() {
   }
   if (tpAutoEl) {
     if (tpAutoEl.checked) {
-      tpAutoHours = parseInt(tpAutoIntEl?.value || '', 10);
-      if (!Number.isInteger(tpAutoHours) || tpAutoHours < 1 || tpAutoHours > 24) {
-        toast('自动吞吐筛选间隔须为 1-24 的整数（小时）', 'error'); return;
+      tpAutoTime = (tpAutoTimeEl?.value || '').trim();
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(tpAutoTime)) {
+        toast('自动吞吐筛选时间须为 HH:mm（香港时间）', 'error'); return;
       }
     } else {
-      tpAutoHours = 0;
+      tpAutoTime = '';
     }
   }
   const syncUrlEl = document.getElementById('settingSyncPeerUrl');
@@ -9733,7 +9733,7 @@ async function saveSettings() {
       body.throughput_10mb_timeout_ms = tp10;
     }
     if (tpAutoEl) {
-      body.throughput_auto_interval_hours = tpAutoHours;
+      body.throughput_auto_time = tpAutoTime;
     }
     if (syncUrlEl) {
       body.sync_peer_url = syncUrl;
