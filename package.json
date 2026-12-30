@@ -37,7 +37,7 @@
   "overrides": {
     "js-yaml": "^4.3.2",
     "source-map-js": "^1.2.2",
-    "minimatch": "^11.0.12",
+    "minimatch": "^11.0.31",
     "cross-spawn": "^7.1.2",
     "minimatch@3": {
       "brace-expansion": "^1.1.22"
