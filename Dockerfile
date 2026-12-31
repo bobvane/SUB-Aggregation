@@ -2,7 +2,7 @@
 # 不在构建时访问 GitHub；NAS 通过厂家加速的 Docker Hub 拉取镜像即可。
 # v2.54.0：锁版本（此前用 latest）。核心升级只通过面板「核心升级」或显式改这里，
 # 避免一次普通重建悄悄换掉测速核心行为（不同核心版本的 delay 超时/错误语义可能变化）。
-FROM metacubex/mihomo:v1.19.35 AS core
+FROM metacubex/mihomo:v1.19.36 AS core
 
 # ---------- 构建阶段：装依赖、生成内联 HTML、跑测试、打成单文件 ----------
 FROM node:24-alpine AS build
